@@ -31,6 +31,7 @@ from typing import Any
 import numpy as np
 
 from app.core.config import Settings
+from app.eeg.encoder import RgAgtlEncoder
 from app.eeg.schema import EXPECTED_CHANNELS, FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ class Standardizer:
 class EegModel:
     classifier: Any | None = None
     classifier_path: Path | None = None
+    encoder: RgAgtlEncoder | None = None
+    encoder_path: Path | None = None
     threshold: float = 0.5
     threshold_source: str = "default_not_provided"
     feature_names: tuple[str, ...] = FEATURE_NAMES
@@ -132,6 +135,7 @@ class EegModel:
             "feature_count": len(self.feature_names),
             "feature_schema": FEATURE_SCHEMA_VERSION,
             "scaler_loaded": self.scaler.configured,
+            "encoder_loaded": self.encoder is not None,
             "positive_class": self.positive_class,
             "negative_class": self.negative_class,
             "graph_encoder_status": self.graph_encoder_status,
@@ -271,10 +275,31 @@ def load_eeg_model(settings: Settings) -> EegModel:
                 f"{len(FEATURE_NAMES)} are produced."
             )
 
+        encoder_path = model_dir / GRAPH_ENCODER_NAME
+        encoder: RgAgtlEncoder | None = None
+        graph_encoder_status = "not_found"
+        if encoder_path.exists():
+            encoder = RgAgtlEncoder.from_checkpoint(encoder_path)
+            if encoder.embedding_dim != classifier.num_features():
+                raise ArtifactError(
+                    f"Graph encoder outputs {encoder.embedding_dim} features; classifier expects {classifier.num_features()}."
+                )
+            graph_encoder_status = "loaded"
+
         artifact_version = str(bundle.get("artifact_version") or f"xgboost-{_artifact_hash(classifier_path)}")
+        logger.info(
+            "eeg_model_loaded classifier=%s encoder=%s graph_encoder_status=%s feature_count=%d threshold=%.3f",
+            classifier_path,
+            encoder_path if encoder is not None else None,
+            graph_encoder_status,
+            classifier.num_features(),
+            threshold,
+        )
         return EegModel(
             classifier=classifier,
             classifier_path=classifier_path,
+            encoder=encoder,
+            encoder_path=encoder_path if encoder is not None else None,
             threshold=threshold,
             threshold_source=threshold_source,
             feature_names=feature_names,
@@ -284,7 +309,7 @@ def load_eeg_model(settings: Settings) -> EegModel:
             positive_class=str(bundle.get("positive_class", "ADHD")),
             negative_class=str(bundle.get("negative_class", "Control")),
             reason=None,
-            graph_encoder_status=_graph_encoder_status(model_dir),
+            graph_encoder_status=graph_encoder_status,
             metadata=dict(bundle.get("metadata", {})),
         )
     except ArtifactError as exc:

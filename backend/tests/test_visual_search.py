@@ -117,8 +117,7 @@ def test_end_to_end_server_scored_and_included_in_the_activity_twin(test_app, pa
     assert summaries[0]["calculationVersion"] == "backend-visual-search-scoring-v1"
 
     twin = client.get(f"/api/v1/subjects/{subject['id']}/digital-twin", headers=participant_headers).json()
-    assert twin["version"] == 1 and twin["status"] == "insufficient_data"
-    assert twin["profile"]["activity_profiles"][0]["run_count"] == 1
+    assert twin["version"] == 0 and twin["status"] == "insufficient_data"
 
 
 def test_a_browser_cannot_relabel_trials(test_app, participant_headers):

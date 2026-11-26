@@ -1,11 +1,17 @@
 import type { FaceLandmarker } from "@mediapipe/tasks-vision";
-import { AttentionChime } from "./attention-audio";
+import { AttentionChime, type AlertPreset } from "./attention-audio";
 import { MonitorEngine } from "./monitor-engine";
 import { buildAttentionFrame } from "./attention-metrics";
 import { EMPTY_LIVE_METRICS, type AttentionLiveMetrics } from "./attention-types";
 
 export type CameraPermission = "idle" | "requesting" | "granted" | "denied" | "no-camera";
 export const CAMERA_CONSTRAINTS = { video: { width: 640, height: 480, facingMode: "user" }, audio: false } as const;
+export function getCameraConstraints(deviceId?: string): MediaStreamConstraints {
+  if (deviceId) {
+    return { video: { width: 640, height: 480, deviceId: { exact: deviceId } }, audio: false };
+  }
+  return CAMERA_CONSTRAINTS;
+}
 export function cameraError(error: unknown): { permission: CameraPermission; message: string } {
   const name = error instanceof Error ? error.name : "";
   if (["NotAllowedError", "SecurityError"].includes(name)) return { permission: "denied", message: "Camera permission is blocked. Allow camera access in your browser's site settings, then retry. Activities work without tracking." };
@@ -32,7 +38,31 @@ export class AttentionRuntime {
   private lastAudio = -Infinity;
   private interactionAt = -Infinity;
   private metrics = EMPTY_LIVE_METRICS;
+  private selectedCameraId = "";
+  private sustainedDistractionMs = 4500;
+  private audioCooldownMs = 10_000;
   muted = false;
+  configurePreferences(options: {
+    volume?: number;
+    preset?: AlertPreset;
+    muted?: boolean;
+    cooldownMs?: number;
+    sustainedMs?: number;
+    cameraId?: string;
+  }) {
+    this.chime.setOptions({ volume: options.volume, preset: options.preset });
+    if (typeof options.muted === "boolean") {
+      this.muted = options.muted;
+      if (options.muted) this.chime.stop();
+    }
+    if (typeof options.cooldownMs === "number") this.audioCooldownMs = options.cooldownMs;
+    if (typeof options.sustainedMs === "number") this.sustainedDistractionMs = options.sustainedMs;
+    if (typeof options.cameraId === "string") this.selectedCameraId = options.cameraId;
+    this.engine?.setTimingOptions({
+      sustainedDistractionMs: this.sustainedDistractionMs,
+      audioCooldownMs: this.audioCooldownMs,
+    });
+  }
   toggleMute() { this.muted = !this.muted; this.chime.stop(); return this.muted; }
   noteInteraction() { this.interactionAt = performance.now(); }
   recalibrate() {
@@ -52,14 +82,24 @@ export class AttentionRuntime {
     this.cancel(false);
     const token = this.generation;
     this.engine ??= new MonitorEngine(performance.now(), new Date().toISOString());
-    this.update({ ...EMPTY_MONITOR, loading: true, permission: "requesting" });
+    this.engine.setTimingOptions({
+      sustainedDistractionMs: this.sustainedDistractionMs,
+      audioCooldownMs: this.audioCooldownMs,
+    });
+    void this.chime.prime().catch(() => {});
+    this.update({ ...EMPTY_MONITOR, loading: true, permission: "requesting", audioReady: this.chime.ready });
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("No camera API"), { name: "NotFoundError" });
       let stream: MediaStream | undefined;
       // Some camera drivers need a short release interval after a route exit or pause.
+      const constraints = getCameraConstraints(this.selectedCameraId);
       for (let attempt = 0; attempt < 3 && token === this.generation; attempt++) {
-        try { stream = await navigator.mediaDevices.getUserMedia(CAMERA_CONSTRAINTS); break; }
+        try { stream = await navigator.mediaDevices.getUserMedia(constraints); break; }
         catch (error) {
+          if (this.selectedCameraId && error instanceof Error && ["OverconstrainedError", "NotFoundError"].includes(error.name)) {
+            stream = await navigator.mediaDevices.getUserMedia(CAMERA_CONSTRAINTS);
+            break;
+          }
           if (!(error instanceof Error) || !["NotReadableError", "AbortError"].includes(error.name) || attempt === 2) throw error;
           await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
         }
@@ -80,7 +120,7 @@ export class AttentionRuntime {
       catch { detector = await FaceLandmarker.createFromOptions(files, { ...options, baseOptions: { modelAssetPath: "/mediapipe/face_landmarker.task", delegate: "CPU" } }); }
       if (token !== this.generation) { detector.close(); return; }
       this.detector = detector;
-      this.update({ ...EMPTY_MONITOR, running: true, permission: "granted", metrics: { ...EMPTY_LIVE_METRICS, calibrating: true } });
+      this.update({ ...EMPTY_MONITOR, running: true, permission: "granted", metrics: { ...EMPTY_LIVE_METRICS, calibrating: true }, audioReady: this.chime.ready });
       let lastFrame = -Infinity, lastVideo = -1, failures = 0;
       const tick = () => {
         if (token !== this.generation) return;

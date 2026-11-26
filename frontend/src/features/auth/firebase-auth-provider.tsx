@@ -41,7 +41,6 @@ import {
 } from "@/lib/firebase/firebase-data-service";
 import type {
   FirebaseAccountSnapshot,
-  FirebaseDigitalTwinSnapshot,
   FirebaseSavedReportSummary,
 } from "@/lib/firebase/firebase-types";
 import type { PortalRole } from "@/features/auth/portal-role";
@@ -77,7 +76,7 @@ interface FirebaseAuthContextValue {
   reloadAccount: () => Promise<void>;
   setCloudSyncEnabled: (enabled: boolean) => Promise<void>;
   updateDisplayName: (displayName: string) => Promise<void>;
-  persistCptRun: (run: CptRunSummary) => Promise<FirebaseDigitalTwinSnapshot>;
+  persistCptRun: (run: CptRunSummary) => Promise<void>;
   saveReportSummary: (run: CptRunSummary) => Promise<FirebaseSavedReportSummary>;
 }
 
@@ -618,14 +617,13 @@ export function FirebaseAuthProvider({
       }
 
       try {
-        const twin = await saveFirebaseCptRun(
+        await saveFirebaseCptRun(
           services.db,
           currentUser.uid,
           run,
         );
         // The write already succeeded; a failed refresh must not report the save as failed.
         await loadAccountForUser(currentUser).catch(() => undefined);
-        return twin;
       } catch (caughtError) {
         await loadAccountForUser(currentUser).catch(() => undefined);
         throw normalizeFirebaseError(caughtError);

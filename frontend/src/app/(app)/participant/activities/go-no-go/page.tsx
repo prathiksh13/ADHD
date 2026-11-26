@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Go/No-Go response-inhibition task with practice and scored trials.",
 };
 
+export const instant = false;
+
 export default function GoNoGoPage() {
   return <GoNoGoActivity />;
 }

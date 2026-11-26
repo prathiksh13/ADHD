@@ -65,7 +65,7 @@ import type { CptRunSummary, CptTrialEvent } from "@/types";
 export class ConsentRequiredError extends Error {
   constructor() {
     super(
-      "This run is not saved yet because research consent has not been granted. Grant consent on the Digital Twin page, then retry; the run stays in this browser session until then.",
+      "This run is not saved yet because research consent has not been granted. Grant consent on the Data & Privacy page, then retry; the run stays in this browser session until then.",
     );
     this.name = "ConsentRequiredError";
   }
@@ -554,13 +554,21 @@ export function createBackendSyncController({
     };
   }
 
-  /** Everything stored for this subject, serialized for download. Owner only. */
+  /** Everything stored for this subject (or a scoped subset), serialized for download. Owner only. */
   async function exportData(
     subjectId: string,
     now: Date = new Date(),
+    scope: "all" | "activities" | "eeg" | "reports" = "all",
   ): Promise<{ filename: string; json: string }> {
-    const bundle = await client.exportSubjectData(subjectId);
-    return { filename: exportFilename(now), json: JSON.stringify(bundle, null, 2) };
+    const bundle =
+      scope === "all"
+        ? await client.exportSubjectData(subjectId)
+        : await client.exportSubjectData(subjectId, scope);
+    return { filename: exportFilename(now, scope), json: JSON.stringify(bundle, null, 2) };
+  }
+
+  async function deleteAccount(subjectId: string): Promise<Record<string, unknown>> {
+    return client.deleteSubjectAccount(subjectId);
   }
 
   async function loadAccessLog(subjectId: string): Promise<AccessLogEntry[]> {
@@ -599,6 +607,7 @@ export function createBackendSyncController({
     exportData,
     loadAccessLog,
     eraseData,
+    deleteAccount,
   };
 }
 

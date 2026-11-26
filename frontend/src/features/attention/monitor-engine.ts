@@ -36,7 +36,18 @@ export class MonitorEngine {
   private previousCalibration: AttentionFrame | null = null;
   private missingSince: number | null = null;
   private live = { ...EMPTY_LIVE_METRICS };
+  private sustainedDistractionMs = 4500;
+  private audioCooldownMs = 10_000;
   constructor(readonly startedAtMs: number, readonly startedAt: string, private calibrationMs = 2500) {}
+
+  setTimingOptions(options: { sustainedDistractionMs?: number; audioCooldownMs?: number }) {
+    if (typeof options.sustainedDistractionMs === "number" && Number.isFinite(options.sustainedDistractionMs)) {
+      this.sustainedDistractionMs = Math.max(2000, Math.min(15_000, options.sustainedDistractionMs));
+    }
+    if (typeof options.audioCooldownMs === "number" && Number.isFinite(options.audioCooldownMs)) {
+      this.audioCooldownMs = Math.max(3000, Math.min(60_000, options.audioCooldownMs));
+    }
+  }
 
   private event(type: AttentionTelemetryEvent["type"], now: number, iso: string, extra: Partial<AttentionTelemetryEvent> = {}) {
     if (this.events.length >= 1000) { this.truncated = true; return; }
@@ -154,7 +165,7 @@ export class MonitorEngine {
     if (distracted && duration >= 2500 && this.stage === 0) {
       this.stage = 1; this.alertAt = now; this.event("ALERT_TRIGGERED", now, iso, { channel: "visual", stage: 1 });
     }
-    if (audioEnabled && distracted && duration >= 4500 && now - this.audioAt >= 10_000) {
+    if (audioEnabled && distracted && duration >= this.sustainedDistractionMs && now - this.audioAt >= this.audioCooldownMs) {
       this.stage = 2; this.audioAt = now; this.event("ALERT_TRIGGERED", now, iso, { channel: "audio", stage: 2 });
     }
     this.previousFocused = !distracted; this.previousVisible = frame.facePresent;
@@ -162,7 +173,7 @@ export class MonitorEngine {
       yawDeg: corrected.yawDeg, pitchDeg: corrected.pitchDeg, irisOffset: Math.max(Math.abs(corrected.irisHorizontal), Math.abs(corrected.irisVertical)),
       blinkRatePerMin: this.blinks.filter((at) => at >= now - 60_000).length * 60_000 / Math.max(10_000, Math.min(60_000, this.tracked)),
       totalBlinks: this.blinks.length, distractionDurationMs: duration, alertStage: this.stage, visualCue: this.stage > 0,
-      cooldownRemainingMs: Math.max(0, 10_000 - now + this.audioAt), calibrating: false, perclos, trackingReason: closed ? "Eyes closed" : gaze.reason };
+      cooldownRemainingMs: Math.max(0, this.audioCooldownMs - now + this.audioAt), calibrating: false, perclos, trackingReason: closed ? "Eyes closed" : gaze.reason };
   }
   get lastAudioAt() { return this.audioAt; }
   finish(now: number, iso: string): SessionTelemetrySummary {

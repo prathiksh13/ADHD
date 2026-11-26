@@ -6,6 +6,13 @@ const ACTION_LABELS: Record<string, string> = {
   consent_withdrawn: "Research consent withdrawn",
   subject_data_exported: "Data export downloaded",
   subject_data_erased: "Research data erased",
+  account_deleted: "Account deleted",
+  activity_record_deleted: "Activity record deleted",
+  eeg_analysis_saved: "EEG analysis saved",
+  eeg_analyses_read: "EEG session history viewed",
+  eeg_analysis_read: "EEG analysis viewed",
+  eeg_analysis_deleted: "EEG analysis deleted",
+  eeg_report_downloaded: "EEG PDF report downloaded",
   access_log_read: "Access log viewed",
   subject_progress_read: "Progress viewed",
   activity_summaries_read: "Activity summaries viewed",
@@ -58,8 +65,14 @@ export function parseAuditEvent(event: BackendAuditEvent): AccessLogEntry {
 }
 
 export const ERASURE_CONFIRMATION_PHRASE = "ERASE MY DATA";
+export const ACCOUNT_DELETION_CONFIRMATION_PHRASE = "DELETE MY ACCOUNT";
 
-export function exportFilename(now: Date = new Date()): string {
+export function exportFilename(
+  now: Date = new Date(),
+  scope: "all" | "activities" | "eeg" | "reports" = "all",
+): string {
   const stamp = now.toISOString().slice(0, 10).replaceAll("-", "");
-  return `attune-data-export-${stamp}.json`;
+  return scope === "all"
+    ? `attune-data-export-${stamp}.json`
+    : `attune-${scope}-export-${stamp}.json`;
 }

@@ -18,7 +18,7 @@ import { useBackendSync, useOptionalBackendSync } from "@/features/backend/backe
 import { useFirebaseAuth } from "@/features/auth/firebase-auth-provider";
 import { CloudSyncSettings } from "@/features/firebase/cloud-sync-settings";
 import { ResearchConsentCard } from "@/features/backend/research-consent-card";
-import { ERASURE_CONFIRMATION_PHRASE, type AccessLogEntry } from "@/lib/backend/audit";
+import { ACCOUNT_DELETION_CONFIRMATION_PHRASE, ERASURE_CONFIRMATION_PHRASE, type AccessLogEntry } from "@/lib/backend/audit";
 import type { DataErasureResult } from "@/lib/backend/types";
 import { formatDateTime } from "@/lib/utils";
 
@@ -35,45 +35,72 @@ function triggerDownload(filename: string, json: string) {
 
 function ExportCard() {
   const { exportData, subjectId, status } = useBackendSync();
-  const [busy, setBusy] = useState(false);
+  const [busyScope, setBusyScope] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  async function handleExport() {
-    setBusy(true);
+  async function handleExport(scope: "all" | "activities" | "eeg" | "reports") {
+    setBusyScope(scope);
     setError(null);
     setDone(null);
 
     try {
-      const { filename, json } = await exportData();
+      const { filename, json } = await exportData(scope);
       triggerDownload(filename, json);
       setDone(filename);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The export could not be created.");
     } finally {
-      setBusy(false);
+      setBusyScope(null);
     }
   }
+
+  const disabled = busyScope !== null || !subjectId || status !== "ready";
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Download my data</CardTitle>
         <CardDescription>
-          A JSON file with everything the research backend stores for you: consent records, sessions,
-          trial-by-trial events, check-ins, summaries, Digital Twin versions, reports and the access
-          log. Nothing else is collected — no EEG files, webcam video or messages.
+          Export all personal research records or download a specific category (EEG analyses,
+          cognitive activities, or reports). Raw EEG files and webcam video are never retained.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        <Button
-          variant="outline"
-          onClick={() => void handleExport()}
-          disabled={busy || !subjectId || status !== "ready"}
-        >
-          <Download aria-hidden="true" className="size-4" />
-          {busy ? "Preparing download…" : "Download my data (JSON)"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => void handleExport("all")}
+            disabled={disabled}
+          >
+            <Download aria-hidden="true" className="size-4" />
+            {busyScope === "all" ? "Preparing…" : "All personal data (JSON)"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleExport("eeg")}
+            disabled={disabled}
+          >
+            {busyScope === "eeg" ? "Preparing…" : "EEG history"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleExport("activities")}
+            disabled={disabled}
+          >
+            {busyScope === "activities" ? "Preparing…" : "Activity history"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleExport("reports")}
+            disabled={disabled}
+          >
+            {busyScope === "reports" ? "Preparing…" : "Reports"}
+          </Button>
+        </div>
         {!subjectId && status === "ready" ? (
           <p className="text-xs text-ink-subtle">
             Nothing is stored for you yet. A record is created only when you first grant research
@@ -289,6 +316,77 @@ function ErasureCard() {
   );
 }
 
+function AccountDeletionCard() {
+  const { deleteAccount, subjectId, status } = useBackendSync();
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const inputId = useId();
+  const confirmed = typed === ACCOUNT_DELETION_CONFIRMATION_PHRASE;
+
+  async function handleDelete() {
+    if (!confirmed) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteAccount();
+      setDone(true);
+      setTyped("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Account deletion could not be completed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="border-danger/40">
+      <CardHeader>
+        <CardTitle>Delete account &amp; associated data</CardTitle>
+        <CardDescription>
+          Permanently erases all research data, removes your participant subject record, revokes
+          caregiver sharing links, and deletes your Firebase login.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor={inputId}>
+            Type <span className="font-mono">{ACCOUNT_DELETION_CONFIRMATION_PHRASE}</span> to confirm
+          </Label>
+          <Input
+            id={inputId}
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={busy || !subjectId}
+            aria-invalid={typed.length > 0 && !confirmed}
+          />
+        </div>
+        <Button
+          variant="danger"
+          onClick={() => void handleDelete()}
+          disabled={!confirmed || busy || !subjectId || status !== "ready"}
+        >
+          <Trash2 aria-hidden="true" className="size-4" />
+          {busy ? "Deleting account…" : "Delete my account"}
+        </Button>
+        {error ? (
+          <Alert tone="danger" title="Account deletion failed">
+            {error}
+          </Alert>
+        ) : null}
+        {done ? (
+          <Alert tone="success" title="Account deleted">
+            Your research records and account have been deleted.
+          </Alert>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function DataPrivacyView() {
   const sync = useOptionalBackendSync();
   if (!sync) return <DirectDataPrivacyView />;
@@ -332,14 +430,52 @@ export function DataPrivacyView() {
 
       <ResearchConsentCard />
 
-
+      <Card>
+        <CardHeader>
+          <CardTitle>What Attune collects &amp; retention</CardTitle>
+          <CardDescription>
+            Summary of stored categories, consent boundaries, and what never leaves your browser.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            <div className="rounded-lg border border-line p-3">
+              <dt className="font-medium text-ink">Cognitive activities</dt>
+              <dd className="mt-1 text-xs text-ink-muted">
+                Trial responses, reaction times, and derived metrics saved with research consent.
+              </dd>
+            </div>
+            <div className="rounded-lg border border-line p-3">
+              <dt className="font-medium text-ink">EEG analyses &amp; PDF reports</dt>
+              <dd className="mt-1 text-xs text-ink-muted">
+                Derived band power, channel coverage, explanations, and PDFs. Raw EEG files are never retained.
+              </dd>
+            </div>
+            <div className="rounded-lg border border-line p-3">
+              <dt className="font-medium text-ink">Webcam focus tracking</dt>
+              <dd className="mt-1 text-xs text-ink-muted">
+                Processed locally in your browser. Raw video and audio are never recorded or uploaded.
+              </dd>
+            </div>
+            <div className="rounded-lg border border-line p-3">
+              <dt className="font-medium text-ink">External AI explanations</dt>
+              <dd className="mt-1 text-xs text-ink-muted">
+                Only aggregate EEG metrics (never names, emails, or raw samples) are sent if AI consent is granted.
+              </dd>
+            </div>
+          </dl>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 xl:grid-cols-2">
         <ExportCard />
         <AccessLogCard />
       </div>
 
-      <ErasureCard />
+      <div className="grid gap-4 xl:grid-cols-2">
+        <ErasureCard />
+        <AccountDeletionCard />
+      </div>
     </div>
   );
 }
@@ -355,7 +491,7 @@ function DirectDataPrivacyView() {
     <Card><CardHeader><CardTitle>{firebase ? "Your Firebase account data" : "Account required"}</CardTitle></CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm leading-6 text-ink-muted">{firebase
-          ? "With cloud saving enabled, trial and scored activity summaries save directly to your signed-in Firebase account. History, progress, sessions and Digital Twin read those results. Optional focus-monitor summaries and timestamps are included when monitoring was enabled. Raw webcam frames and raw trial events are not uploaded through this saving path."
+          ? "With cloud saving enabled, trial and scored activity summaries save directly to your signed-in Firebase account. Activity history and progress read those results. Optional focus-monitor summaries and timestamps are included when monitoring was enabled. Raw webcam frames and raw trial events are not uploaded through this saving path."
           : "Sign in with your own account to view saved records and manage your saving preferences."}</p>
         <Alert tone="info" title="Research data controls are unavailable in this mode">
           Research consent, research export, erasure and access logs require a configured research backend.

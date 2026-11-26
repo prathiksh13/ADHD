@@ -33,20 +33,20 @@ export function EegSignalPlot({ preview }: { preview: SignalPreview }) {
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = "eeg-signal-preview.svg"; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+  return <section className="min-w-0 max-w-full space-y-3 rounded-xl border border-line bg-surface p-4">
     <h3 className="text-lg font-semibold text-ink">Your EEG signal</h3>
     <p className="text-sm leading-6 text-ink-muted">{preview.description}</p>
     <p className="text-xs text-ink-subtle">{preview.duration_seconds} seconds · {preview.sample_rate_hz} Hz preview · shared vertical scale ±{amplitude.toFixed(1)} µV per channel.</p>
-    <div className="overflow-x-auto"><svg ref={ref} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 960 ${height}`} className="min-w-[640px] w-full" role="img" aria-label="EEG electrical signals from the uploaded recording, labelled by electrode and time">
+    <div className="min-w-0 max-w-full overflow-x-auto"><svg ref={ref} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 960 ${height}`} className="min-w-[640px] w-full" role="img" aria-label="EEG electrical signals from the uploaded recording, labelled by electrode and time">
       <title>EEG electrical signals from uploaded recording</title>
       <rect width="960" height={height} fill="white" />
-      {Array.from({ length: 5 }, (_, i) => <g key={i}><line x1={75 + i * 215} x2={75 + i * 215} y1="10" y2={height - 35} stroke="#e2e8f0" />
-        <text x={75 + i * 215} y={height - 12} fill="#475569" fontSize="12" textAnchor="middle">{(preview.duration_seconds * i / 4).toFixed(1)} s</text></g>)}
+      {Array.from({ length: 5 }, (_, i) => <g key={i}><line x1={75 + i * 215} x2={75 + i * 215} y1="10" y2={height - 35} stroke="#e5dccb" />
+        <text x={75 + i * 215} y={height - 12} fill="#565650" fontSize="12" textAnchor="middle">{(preview.duration_seconds * i / 4).toFixed(1)} s</text></g>)}
       {preview.channels.map((channel, index) => {
         const y = index * 70 + 40;
-        return <g key={channel}><text x="10" y={y + 4} fill="#1e293b" fontSize="13">{channel}</text>
-          <line x1="75" x2="935" y1={y} y2={y} stroke="#e2e8f0" />
-          <polyline fill="none" stroke="#315b80" strokeWidth="1.2" points={preview.samples[index].map((v, i, all) => `${75 + i / (all.length - 1) * 860},${y - v / amplitude * 28}`).join(" ")} />
+        return <g key={channel}><text x="10" y={y + 4} fill="#1e1e1c" fontSize="13">{channel}</text>
+          <line x1="75" x2="935" y1={y} y2={y} stroke="#e5dccb" />
+          <polyline fill="none" stroke="#2f6bff" strokeWidth="1.2" points={preview.samples[index].map((v, i, all) => `${75 + i / (all.length - 1) * 860},${y - v / amplitude * 28}`).join(" ")} />
         </g>;
       })}
     </svg></div>

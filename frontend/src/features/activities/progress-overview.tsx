@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Fingerprint, TrendingUp } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowRight, Calendar, TrendingUp } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -26,13 +27,46 @@ interface ActivityProgress {
   latest: ActivityRecord;
 }
 
+type DateRangePreset = "7d" | "30d" | "all" | "custom";
+
+const DOMAIN_GROUPS: Array<{ domain: string; ids: string[] }> = [
+  { domain: "Sustained Attention", ids: ["cpt"] },
+  { domain: "Response Inhibition", ids: ["go-no-go", "stop-signal"] },
+  { domain: "Working Memory", ids: ["n-back", "visual-sequence"] },
+  { domain: "Cognitive Flexibility & Control", ids: ["stroop", "task-switching"] },
+  { domain: "Visual Search, Planning & Timing", ids: ["visual-search", "planning-puzzle", "time-perception", "multiple-object-tracking"] },
+];
+
 export function ProgressOverview() {
-  const records = useActivityRecords();
+  const allRecords = useActivityRecords();
   const sync = useOptionalBackendSync();
   const firebase = useFirebaseActivityRecords();
+  const [range, setRange] = useState<DateRangePreset>("all");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [referenceNow] = useState(() => Date.now());
+
+  const records = useMemo(() => {
+    if (range === "all") return allRecords;
+    if (range === "custom") {
+      return allRecords.filter((run) => {
+        const day = run.at.slice(0, 10);
+        if (customStart && day < customStart) return false;
+        if (customEnd && day > customEnd) return false;
+        return true;
+      });
+    }
+    const days = range === "7d" ? 7 : 30;
+    const cutoff = referenceNow - days * 86_400_000;
+    return allRecords.filter((run) => Date.parse(run.at) >= cutoff);
+  }, [allRecords, range, customStart, customEnd, referenceNow]);
+
   const scored = records.filter((run) => run.mode === "scored");
+  const activeDays = new Set(records.map((run) => run.at.slice(0, 10))).size;
+  const completionConsistency =
+    records.length > 0 ? Math.round((scored.length / records.length) * 100) : null;
   const waiting =
-    (sync?.status === "loading" || firebase?.loading) && records.length === 0;
+    (sync?.status === "loading" || firebase?.loading) && allRecords.length === 0;
 
   const groups = new Map<string, ActivityRecord[]>();
   for (const run of scored) {
@@ -50,9 +84,6 @@ export function ProgressOverview() {
     })
     .sort((a, b) => b.latest.at.localeCompare(a.latest.at));
 
-  const repeatedActivities = activities.filter(
-    (activity) => activity.runs.length > 1,
-  ).length;
   const firstObservation = scored.at(-1)?.at;
   const latestObservation = scored[0]?.at;
 
@@ -68,23 +99,68 @@ export function ProgressOverview() {
           </Badge>
         }
         actions={
-          <>
-            <ButtonLink href="/participant/digital-twin" variant="outline">
-              <Fingerprint aria-hidden="true" className="size-4" />
-              Digital Twin
-            </ButtonLink>
-            <ButtonLink href="/participant/activities" variant="outline">
-              Activity library
-            </ButtonLink>
-          </>
+          <ButtonLink href="/participant/activities" variant="outline">
+            Activity library
+          </ButtonLink>
         }
       />
 
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-3.5">
+        <div className="flex items-center gap-2 text-xs font-medium text-ink-muted">
+          <Calendar aria-hidden="true" className="size-4 text-brand-700" />
+          <span>Timeframe</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              ["7d", "Weekly (7d)"],
+              ["30d", "Monthly (30d)"],
+              ["all", "All time"],
+              ["custom", "Custom"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={range === id}
+              onClick={() => setRange(id)}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                range === id
+                  ? "border-brand-600 bg-brand-50 text-brand-800"
+                  : "border-line text-ink-muted hover:bg-surface-muted"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          {range === "custom" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                aria-label="Start date"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink"
+              />
+              <span className="text-xs text-ink-subtle">to</span>
+              <input
+                type="date"
+                aria-label="End date"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-ink"
+              />
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
         {[
           ["Scored runs", scored.length],
           ["Activities measured", activities.length],
-          ["Activities with 2+ runs", repeatedActivities],
+          ["Active days", activeDays],
+          ["Scored share", completionConsistency !== null ? `${completionConsistency}%` : "—"],
         ].map(([label, count]) => (
           <div key={label} className={recordBox}>
             <p className="text-xs text-ink-muted">{label}</p>
@@ -94,6 +170,29 @@ export function ProgressOverview() {
           </div>
         ))}
       </div>
+
+      {scored.length > 0 ? (
+        <section aria-label="Cognitive domain participation" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {DOMAIN_GROUPS.map((group) => {
+            const domainRuns = scored.filter((r) => group.ids.includes(r.activityId));
+            return (
+              <div key={group.domain} className={recordBox}>
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                  {group.domain}
+                </p>
+                <p className="mt-1 font-mono text-lg font-semibold text-ink">
+                  {domainRuns.length} scored run{domainRuns.length === 1 ? "" : "s"}
+                </p>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  {domainRuns.length > 0
+                    ? `Latest: ${domainRuns[0].title}`
+                    : "No scored runs in this period"}
+                </p>
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
 
       {waiting ? (
         <p role="status" className="text-sm text-ink-muted">

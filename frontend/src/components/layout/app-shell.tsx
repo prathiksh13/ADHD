@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Logo } from "./logo";
-import { userNavigation, getPageTitle } from "./navigation";
+import { navigationSections, getPageTitle } from "./navigation";
 import { useFirebaseAuth } from "@/features/auth/firebase-auth-provider";
 import { cn } from "@/lib/utils";
 
@@ -29,23 +29,48 @@ export function AppShell({ children }: { children: ReactNode }) {
     document.addEventListener("keydown", keyboard);
     return () => { document.removeEventListener("keydown", keyboard); document.body.style.overflow = previousOverflow; menuButton?.focus(); };
   }, [open]);
-  const links = <nav aria-label="Your workspace" className="space-y-1">{userNavigation.map((item) => {
-    const active = pathname === item.href || (item.href !== "/participant" && pathname.startsWith(item.href + "/"));
-    const Icon = item.icon;
-    return <Link key={item.href} href={item.href} onClick={() => setOpen(false)} aria-current={active ? "page" : undefined}
-      className={cn("flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-white/70 hover:bg-white/10 hover:text-white", active && "bg-white/10 text-white")}>
-      <Icon aria-hidden="true" className="size-4" />{item.label}
-    </Link>;
-  })}</nav>;
+  const links = (
+    <nav aria-label="Your workspace" className="space-y-5">
+      {navigationSections.map((section) => (
+        <div key={section.title} className="space-y-1">
+          <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-white/45">
+            {section.title}
+          </p>
+          {section.items.map((item) => {
+            const active =
+              pathname === item.href ||
+              (item.href !== "/participant" && pathname.startsWith(item.href + "/"));
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setOpen(false)}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-white/75 transition-colors hover:bg-white/10 hover:text-white",
+                  active &&
+                    "bg-brand-600/25 font-medium text-white ring-1 ring-inset ring-brand-400/30",
+                )}
+              >
+                <Icon aria-hidden="true" className="size-4 shrink-0" />
+                {item.label}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
+    </nav>
+  );
   return <div className="min-h-screen bg-canvas">
     <a href="#main-content" className="skip-link">Skip to content</a>
-    <aside className="fixed inset-y-0 left-0 hidden w-[272px] flex-col border-r border-white/10 bg-ink p-5 lg:flex">
+    <aside className="fixed inset-y-0 left-0 hidden w-[272px] flex-col border-r border-white/10 bg-sidebar p-5 lg:flex">
       <Logo onDark /><div className="mt-8">{links}</div>
       <p className="mt-auto pt-6 text-sm text-white/70">{auth.account?.profile.displayName ?? "My account"}</p>
     </aside>
     {open ? <div className="fixed inset-0 z-50 lg:hidden">
       <button aria-label="Close navigation" className="absolute inset-0 bg-ink/50" onClick={() => setOpen(false)} />
-      <div ref={drawer} role="dialog" aria-modal="true" aria-label="Navigation menu" className="absolute inset-y-0 left-0 w-[86%] max-w-80 overflow-y-auto bg-ink p-5">
+      <div ref={drawer} role="dialog" aria-modal="true" aria-label="Navigation menu" className="absolute inset-y-0 left-0 w-[86%] max-w-80 overflow-y-auto bg-sidebar p-5">
         <div className="mb-6 flex justify-between"><Logo onDark /><button className="text-white" aria-label="Close navigation" onClick={() => setOpen(false)}><X /></button></div>{links}
       </div>
     </div> : null}

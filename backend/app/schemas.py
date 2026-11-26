@@ -71,7 +71,7 @@ class CaregiverRelationshipList(ApiModel):
     items: list[CaregiverRelationshipRead]
 
 
-ConsentScope = Literal["research", "eeg_processing", "webcam_analysis"]
+ConsentScope = Literal["research", "eeg_processing", "webcam_analysis", "ai_explanation"]
 
 
 class ConsentCreate(ApiModel):
@@ -570,6 +570,19 @@ class DataErasureResult(ApiModel):
     erased_at: datetime
     withdrawn_consent_count: int
     deleted_document_counts: dict[str, int]
+
+
+class AccountDeletionRequest(ApiModel):
+    # Deliberately different from the research-data phrase: this removes the account too.
+    confirmation: Literal["DELETE MY ACCOUNT"]
+
+
+class AccountDeletionResult(ApiModel):
+    subject_id: UUID
+    deleted_at: datetime
+    data: DataErasureResult
+    auth_deleted: bool
+    auth_deletion_detail: str
 
 
 class SharedSubjectRead(ApiModel):

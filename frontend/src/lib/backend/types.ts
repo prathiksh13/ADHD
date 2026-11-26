@@ -25,7 +25,7 @@ export interface BackendSubject {
   isActive: boolean;
 }
 
-export type ConsentScope = "research" | "eeg_processing" | "webcam_analysis";
+export type ConsentScope = "research" | "eeg_processing" | "webcam_analysis" | "ai_explanation";
 
 export interface BackendConsent {
   id: string;

@@ -7,8 +7,8 @@ The pipeline is deliberately explicit and shared by every uploaded recording:
 3. 1-45 Hz band-pass and 50 Hz notch,
 4. resampling to 250 Hz when needed,
 5. 4-second / 1000-sample windows with 500-sample stride and single-sided
-   350 µV amplitude rejection (the training-time check),
-6. optional training-time fallback to the lowest-amplitude available windows.
+   350 µV amplitude rejection (descriptive serving configuration),
+6. the upload path disables amplitude fallback.
 """
 
 from __future__ import annotations
@@ -56,6 +56,7 @@ class PreprocessedRecording:
     windows_analyzed: int
     windows_rejected: int
     amplitude_fallback_used: bool = False
+    starts: tuple[int, ...] = ()
 
 
 def load_recording(path: Path) -> mne.io.BaseRaw:
@@ -89,9 +90,8 @@ def _select_required_channels(raw: mne.io.BaseRaw) -> list[str]:
             code="ambiguous_eeg_channels",
         )
 
-    # The montage is known to be EEG; make the type explicit so referencing and
-    # filtering use the same channels even if the BDF header labelled them MISC.
-    raw.set_channel_types({name: "eeg" for name in selected}, verbose=False)
+    if any(kind != "eeg" for kind in raw.get_channel_types(picks=selected)):
+        raise EegValidationError("A selected electrode has a non-EEG channel type.", code="invalid_channel_type")
     return selected
 
 
@@ -109,9 +109,9 @@ def preprocess_raw(
     minimum_windows: int = 4,
     max_fallback_windows: int = 20,
 ) -> PreprocessedRecording:
-    """Apply the training-compatible pipeline and return usable windows.
+    """Apply the descriptive serving filters and return usable windows.
 
-    Windows use the training-time single-sided amplitude check:
+    Windows use a single-sided amplitude check:
     ``max(abs(window)) * 1e6 < 350 µV``. With
     ``allow_low_amplitude_fallback``, if fewer than ``minimum_windows`` pass,
     the lowest-amplitude available windows (up to 20) are retained for scoring.
@@ -133,7 +133,7 @@ def preprocess_raw(
         raw.resample(target_sfreq, verbose=False)
 
     sfreq = float(raw.info["sfreq"])
-    data = np.asarray(raw.get_data(), dtype=np.float64)
+    data = np.asarray(raw.get_data(reject_by_annotation="NaN", verbose=False), dtype=np.float64)
     if data.ndim != 2 or data.shape[0] != len(EXPECTED_CHANNELS):
         raise EegValidationError(
             f"Expected {len(EXPECTED_CHANNELS)} EEG channels after selection, got {data.shape[0]}.",
@@ -156,13 +156,16 @@ def preprocess_raw(
         )
 
     amplitude_limit_uv = float(reject_amplitude_uv)
+    candidate_count = 1 + (data.shape[1] - window_samples) // step
     all_windows: list[np.ndarray] = []
     accepted: list[np.ndarray] = []
+    start_by_window: dict[int, int] = {}
     for start in range(0, data.shape[1] - window_samples + 1, step):
         window = data[:, start : start + window_samples]
-        if not np.all(np.isfinite(window)):
+        if not np.all(np.isfinite(window)) or np.any(np.ptp(window, axis=1) == 0):
             continue
         all_windows.append(window)
+        start_by_window[id(window)] = start
         if float(np.max(np.abs(window)) * 1e6) < amplitude_limit_uv:
             accepted.append(window)
 
@@ -184,13 +187,14 @@ def preprocess_raw(
             "No 4-second windows remained after 350 µV amplitude rejection. "
             "Check electrode contact and recording quality.",
             code="all_windows_rejected",
-            details={"windows_rejected": len(all_windows)},
+            details={"windows_rejected": candidate_count, "windows_accepted": 0},
         )
 
     return PreprocessedRecording(
+        starts=tuple(start_by_window[id(w)] for w in accepted),
         windows=tuple(accepted),
         amplitude_fallback_used=fallback_used,
         sfreq=sfreq,
         windows_analyzed=len(accepted),
-        windows_rejected=max(0, len(all_windows) - len(accepted)),
+        windows_rejected=candidate_count - len(accepted),
     )

@@ -34,6 +34,12 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  experimental: {
+    // OneDrive conflict copies corrupt Turbopack's persisted cache database.
+    // Keep compilation in memory so synced cache files cannot prevent startup.
+    turbopackFileSystemCacheForDev: false,
+    turbopackFileSystemCacheForBuild: false,
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

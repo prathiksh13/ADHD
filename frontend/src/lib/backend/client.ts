@@ -130,7 +130,85 @@ export function createBackendClient({
   return {
     getCapabilities: () => request<BackendCapabilities>("capabilities"),
     getMe: () => request<BackendUser>("users/me"),
-    listEegAnalyses: (subjectId: string) => request<{ items: { id: string; createdAt: string; result: Record<string, unknown> }[] }>(`subjects/${subjectId}/eeg-analyses`),
+    listEegAnalyses: (subjectId: string) =>
+      request<{
+        items: Array<{
+          id: string;
+          createdAt: string;
+          updatedAt?: string;
+          recordingNames?: string[];
+          status: string;
+          prediction: string;
+          probability: number | null;
+          threshold?: number | null;
+          confidenceLevel?: string | null;
+          inferenceMode?: string | null;
+          modelVersion?: string | null;
+          signalQuality?: string | null;
+          reason?: string | null;
+          conditionCount?: number;
+          conditions?: string[];
+          windowsAnalyzed?: number | null;
+          ecEoRecordingUsed?: boolean;
+          modelCompatibility?: string | null;
+          harmonizationVersion?: string | null;
+          reportId?: string | null;
+          reportStatus?: string | null;
+          reportStorageRef?: string | null;
+          sessionStatus?: string | null;
+          hasReport?: boolean;
+          hasExplanation?: boolean;
+          provider?: string | null;
+          explanationSource?: string | null;
+          result?: Record<string, unknown>;
+        }>;
+      }>(`subjects/${subjectId}/eeg-analyses`),
+    getEegAnalysis: (subjectId: string, analysisId: string) =>
+      request<{
+        analysis_id: string;
+        createdAt: string;
+        status: string;
+        prediction: string;
+        probability: number | null;
+        threshold?: number | null;
+        confidence_level?: string | null;
+        inference_mode?: string | null;
+        model_version?: string | null;
+        signal_quality?: string | null;
+        recording_metadata?: {
+          filenames?: string[];
+        } | null;
+        reason?: string | null;
+        report_id?: string | null;
+        report_status?: string | null;
+        report_error?: string | null;
+        session_status?: string | null;
+        result: Record<string, unknown>;
+        explanation?: {
+          simple?: string;
+          technical?: string;
+          key_findings?: string[];
+          limitations?: string[];
+          provider?: string;
+          model?: string;
+          disclaimer?: string;
+        } | null;
+      }>(`subjects/${subjectId}/eeg-analyses/${encodeURIComponent(analysisId)}`),
+    deleteEegAnalysis: (subjectId: string, analysisId: string) =>
+      request<{ analysis_id: string; report_id?: string | null; report_deleted?: boolean }>(
+        `subjects/${subjectId}/eeg-analyses/${encodeURIComponent(analysisId)}`,
+        { method: "DELETE" },
+      ),
+    regenerateEegReport: (subjectId: string, analysisId: string) =>
+      post<{
+        analysis_id: string;
+        report_id?: string | null;
+        report_status?: string | null;
+        filename?: string;
+        report_size?: number;
+      }>(`subjects/${subjectId}/eeg-analyses/${encodeURIComponent(analysisId)}/report`, {}),
+    downloadEegReportPdf: (subjectId: string, analysisId: string) =>
+      download(`subjects/${subjectId}/eeg-analyses/${encodeURIComponent(analysisId)}/report.pdf`),
     getTwinJournal: (subjectId: string) => request<TwinJournal>(`subjects/${subjectId}/twin-journal`),
     updateTwinJournal: (subjectId: string, body: { goal?: string | null; entry?: Omit<TwinJournalEntry, "goal"> }) =>
       request<TwinJournal>(`subjects/${subjectId}/twin-journal`, { method: "PATCH", body }),
@@ -211,8 +289,15 @@ export function createBackendClient({
     listSharedSubjects: () => request<{ items: BackendSharedSubject[] }>("caregiver/subjects"),
 
     // Data rights (owner only).
-    exportSubjectData: (subjectId: string) =>
-      request<Record<string, unknown>>(`subjects/${subjectId}/export`),
+    exportSubjectData: (
+      subjectId: string,
+      scope: "all" | "activities" | "eeg" | "reports" = "all",
+    ) =>
+      request<Record<string, unknown>>(
+        scope === "all"
+          ? `subjects/${subjectId}/export`
+          : `subjects/${subjectId}/export?scope=${encodeURIComponent(scope)}`,
+      ),
     listAuditEvents: (subjectId: string, page: { limit?: number } = {}) => {
       const suffix = page.limit ? `?limit=${page.limit}` : "";
       return request<{ items: BackendAuditEvent[] }>(`subjects/${subjectId}/audit-events${suffix}`);
@@ -220,6 +305,14 @@ export function createBackendClient({
     eraseSubjectData: (subjectId: string) =>
       post<DataErasureResult>(`subjects/${subjectId}/data-erasure`, {
         confirmation: "ERASE MY DATA",
+      }),
+    deleteActivitySummary: (subjectId: string, summaryId: string) =>
+      request<{ summary_id: string }>(`subjects/${subjectId}/activity-summaries/${encodeURIComponent(summaryId)}`, {
+        method: "DELETE",
+      }),
+    deleteSubjectAccount: (subjectId: string) =>
+      post<Record<string, unknown>>(`subjects/${subjectId}/account-deletion`, {
+        confirmation: "DELETE MY ACCOUNT",
       }),
 
     listReports: (subjectId: string) =>

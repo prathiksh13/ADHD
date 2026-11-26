@@ -36,6 +36,6 @@ test("EEG upload plots actual samples, downloads an image and restores saved ses
   await page.goto("/participant/sessions");
   await expect(page.getByText("Saved analysis", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   await page.getByRole("link", { name: "Review EEG analysis" }).click();
-  await expect(page.getByRole("heading", { name: "Analysis and quality", exact: true })).toBeVisible();
-  await expect(page.getByText(/Signal samples are not stored with saved summaries/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Eyes Closed montage report", exact: true })).toBeVisible();
+  await expect(page.getByText("Classification withheld", { exact: true })).toBeVisible();
 });

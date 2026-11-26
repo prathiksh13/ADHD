@@ -1,13 +1,13 @@
 export const chartColors = {
-  brand: "#106b65",
-  brandLight: "#20a296",
-  brandFaint: "#a8e8dd",
-  accent: "#6b5bd2",
-  slate: "#94a3b8",
-  grid: "#e5ecef",
-  axis: "#6e8090",
-  tooltipBorder: "#dde6ea",
-  ink: "#0b1c2c",
+  brand: "#2f6bff",
+  brandLight: "#5b82e6",
+  brandFaint: "#bfd2ff",
+  accent: "#887451",
+  slate: "#77776e",
+  grid: "#eee8dc",
+  axis: "#6b6b62",
+  tooltipBorder: "#d8cbb3",
+  ink: "#1e1e1c",
 } as const;
 
 export const bandColors = [

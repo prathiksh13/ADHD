@@ -525,7 +525,7 @@ def _finish_activity(repo, user, session_id, assignment_id, skip=False, attentio
     require_active_consent(repo, sid, "research")
     if s.status != "active":
         raise ApiError(409, "session_not_active", "The session must be active to complete an activity.")
-    ap, a = _assignment(repo, sid, session_id, assignment_id)
+    ap, _a = _assignment(repo, sid, session_id, assignment_id)
     now = _now()
 
     def f(tx):
@@ -623,10 +623,6 @@ def _finish_activity(repo, user, session_id, assignment_id, skip=False, attentio
 
     repo.run_transaction(f)
     latest = repo.get(sp)
-    if latest and not skip and a.mode == "scored":
-        from app.services.digital_twin import rebuild_digital_twin
-
-        rebuild_digital_twin(repo, UUID(sid), user.id)
     return _payload(repo, sid, latest)
 
 

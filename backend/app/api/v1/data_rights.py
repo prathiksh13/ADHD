@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -6,9 +6,17 @@ from fastapi import APIRouter, Depends, Query
 from app.auth.dependencies import CurrentUser
 from app.repositories.dependencies import get_repository
 from app.repositories.firestore import Repository
-from app.schemas import AuditEventList, DataErasureRequest, DataErasureResult
+from app.schemas import (
+    AccountDeletionRequest,
+    AccountDeletionResult,
+    AuditEventList,
+    DataErasureRequest,
+    DataErasureResult,
+)
 from app.services.authorization import audit_access, get_subject_for_user, require_participant_owner
 from app.services.data_rights import (
+    delete_account,
+    delete_activity_summary,
     erase_subject_data,
     export_subject_data,
     list_subject_audit_events,
@@ -26,11 +34,14 @@ def _owned_subject(repository: Repository, current_user, subject_id: UUID):
 
 @router.get("/{subject_id}/export", response_model=None)
 def export_data(
-    subject_id: UUID, current_user: CurrentUser, repository: Repository = Depends(get_repository)
+    subject_id: UUID,
+    current_user: CurrentUser,
+    repository: Repository = Depends(get_repository),
+    scope: Annotated[Literal["all", "activities", "eeg", "reports"], Query()] = "all",
 ) -> dict:
-    """Everything stored for this subject, as the participant's own data export."""
+    """Stored data for this subject. Use scope to export one category at a time."""
     subject = _owned_subject(repository, current_user, subject_id)
-    return export_subject_data(repository, subject, current_user)
+    return export_subject_data(repository, subject, current_user, scope=scope)
 
 
 @router.get("/{subject_id}/audit-events", response_model=AuditEventList)
@@ -67,3 +78,27 @@ def erase_data(
     """
     subject = _owned_subject(repository, current_user, subject_id)
     return erase_subject_data(repository, subject, current_user)
+
+
+@router.delete("/{subject_id}/activity-summaries/{summary_id}")
+def delete_activity_record(
+    subject_id: UUID,
+    summary_id: str,
+    current_user: CurrentUser,
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    """Delete one activity history record and its stored trial events."""
+    subject = _owned_subject(repository, current_user, subject_id)
+    return delete_activity_summary(repository, subject, summary_id, current_user)
+
+
+@router.post("/{subject_id}/account-deletion", response_model=AccountDeletionResult)
+def delete_participant_account(
+    subject_id: UUID,
+    payload: AccountDeletionRequest,
+    current_user: CurrentUser,
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    """Erase research data, delete the subject record and remove the Firebase login."""
+    subject = _owned_subject(repository, current_user, subject_id)
+    return delete_account(repository, subject, current_user)

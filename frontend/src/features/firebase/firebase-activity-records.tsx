@@ -15,10 +15,12 @@ const Context = createContext<{ records: FirebaseActivityRecord[]; loading: bool
 export function useFirebaseActivityRecords() { return useContext(Context); }
 
 export function cptRecord(run: CptRunSummary): FirebaseActivityRecord {
-  return { id: run.id, activityId: "cpt", at: run.completedAt, mode: run.mode,
+  return {
+    id: run.id, activityId: "cpt", at: run.completedAt, mode: run.mode,
     ...(run.attentionTelemetry ? { attentionTelemetry: run.attentionTelemetry } : {}),
     cells: [run.accuracyPercent == null ? "—" : `${run.accuracyPercent}%`, `${run.hitCount}/${run.targetCount}`,
-      String(run.falseAlarmCount), run.meanHitReactionTimeMs == null ? "—" : `${run.meanHitReactionTimeMs} ms`] };
+    String(run.falseAlarmCount), run.meanHitReactionTimeMs == null ? "—" : `${run.meanHitReactionTimeMs} ms`]
+  };
 }
 
 function CompletedRuns({ enqueue }: { enqueue: (records: FirebaseActivityRecord[]) => void }) {
@@ -49,7 +51,7 @@ function SavingControls({
   return (
     <div className="mb-5 rounded-xl border border-line bg-surface p-4" aria-label="Firebase activity saving">
       <p className="text-sm text-ink">{enabled ? pending ? `${pending} activity result(s) waiting to save to Firebase.` : "Activity results save directly to your Firebase account." : "Cloud saving is off. Enable it to save trial and scored activity summaries to your Firebase account."}</p>
-      <p className="mt-1 text-xs text-ink-muted">Only summary scores and completion times are uploaded. Raw trial events stay in this visit. History, progress, sessions and Digital Twin use the same saved results.</p>
+      <p className="mt-1 text-xs text-ink-muted">Only summary scores and completion times are uploaded. Raw trial events stay in this visit. Activity history and progress use the same saved results.</p>
       <Button variant="outline" size="sm" className="mt-2" disabled={busy} onClick={onToggle}>
         {busy ? "Updating…" : enabled ? "Turn off cloud saving" : "Enable Firebase saving"}
       </Button>

@@ -61,10 +61,10 @@ def test_caregiver_can_read_progress_but_not_the_trial_level_export(test_app, pa
 
     assert client.get(f"/api/v1/subjects/{sid}/progress", headers=CAREGIVER).json()["summaryCount"] == 2
     twin = client.get(f"/api/v1/subjects/{sid}/digital-twin", headers=CAREGIVER).json()
-    assert twin["version"] == 2 and twin["status"] == "available"
+    assert twin["version"] == 0 and twin["status"] == "insufficient_data"
     assert (
         len(client.get(f"/api/v1/subjects/{sid}/digital-twin/history", headers=CAREGIVER).json()["items"])
-        == 2
+        == 0
     )
     assert (
         len(client.get(f"/api/v1/subjects/{sid}/activity-summaries", headers=CAREGIVER).json()["items"]) == 2

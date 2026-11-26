@@ -6,6 +6,8 @@ export const metadata: Metadata = {
   description: "Previous scored session results for each cognitive activity, listed separately.",
 };
 
+export const instant = false;
+
 export default function ActivityResultsPage() {
   return <ActivityResultsView />;
 }

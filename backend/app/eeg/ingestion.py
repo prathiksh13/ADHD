@@ -23,41 +23,14 @@ import numpy as np
 from cryptography.fernet import Fernet, InvalidToken
 from scipy.io import loadmat
 
+from app.eeg.formats import array_recording, load_package, read_native
+from app.eeg.harmonization import harmonize_to_26_channels as harmonize_to_26_channels
+from app.eeg.harmonization import normalized_name
 from app.eeg.schema import EXPECTED_CHANNELS
 
 logger = logging.getLogger(__name__)
 
-_NINETEEN_1020 = (
-    "Fp1",
-    "Fp2",
-    "F7",
-    "F3",
-    "Fz",
-    "F4",
-    "F8",
-    "T3",
-    "C3",
-    "Cz",
-    "C4",
-    "T4",
-    "T5",
-    "P3",
-    "Pz",
-    "P4",
-    "T6",
-    "O1",
-    "O2",
-)
-_KNOWN_CHANNEL_COUNTS = {19, 26, 32, 64, 128, 256}
-_CORE_FRONTAL = {"Fp1", "Fp2", "F3", "F4", "Fz"}
-_CORE_POSTERIOR = {"O1", "O2", "P3", "P4", "Pz"}
 _TARGET_BY_NORMALIZED = {re.sub(r"[^a-z0-9]", "", channel.lower()): channel for channel in EXPECTED_CHANNELS}
-_ALIASES = {
-    "t3": "T7",
-    "t4": "T8",
-    "t5": "P7",
-    "t6": "P8",
-}
 _SFREQ_KEYS = {
     "fs",
     "sfreq",
@@ -136,7 +109,9 @@ def _is_hdf5(payload: bytes) -> bool:
 def _sniff_suffix(raw_bytes: bytes) -> str | None:
     if len(raw_bytes) >= 8 and raw_bytes[1:8] == b"BIOSEMI":
         return ".bdf"
-    if raw_bytes.startswith(b"0"):
+    if raw_bytes.startswith(b"GDF "):
+        return ".gdf"
+    if raw_bytes.startswith(b"0       "):
         return ".edf"
     if raw_bytes.startswith(b"FIFF"):
         return ".fif"
@@ -147,21 +122,31 @@ def _sniff_suffix(raw_bytes: bytes) -> str | None:
     return None
 
 
-def load_any_eeg_bytes(raw_bytes: bytes, filename: str | None = None) -> mne.io.BaseRaw:
+def load_any_eeg_bytes(
+    raw_bytes: bytes,
+    filename: str | None = None,
+    metadata_override: dict[str, Any] | None = None,
+) -> mne.io.BaseRaw:
     """Load BDF, EDF, FIF, EEGLAB SET, or MAT (v5-v7.2 and v7.3) bytes."""
     suffix = _suffix_from_name(filename)
     detected = _sniff_suffix(raw_bytes)
     if detected and suffix != ".set":
         suffix = detected
 
+    if suffix == ".zip":
+        return load_package(raw_bytes, lambda b: _mat_bytes_to_raw(b, metadata_override))
     if suffix == ".mat":
-        return _mat_bytes_to_raw(raw_bytes)
-
-    if suffix in {".bdf", ".edf", ".fif", ".set"}:
-        # MNE already returns these formats in volts; never rescale them.
-        return _load_with_mne(raw_bytes, suffix)
-
-    raise ValueError("Unsupported file type. Upload BDF, EDF, FIF, SET, or MAT (v5-v7.3) EEG data.")
+        return _mat_bytes_to_raw(raw_bytes, metadata_override)
+    if suffix in {".csv", ".npy", ".vhdr", ".eeg", ".vmrk", ".fdt"}:
+        raise ValueError("Package the recording with its metadata or companion files in one ZIP.")
+    if suffix in {".bdf", ".edf", ".gdf", ".fif", ".set"}:
+        raw = _load_with_mne(raw_bytes, suffix)
+        meta: dict[str, Any] = {**getattr(raw, "_attune_metadata", {}), "format": suffix[1:].upper()}
+        if metadata_override and metadata_override.get("condition"):
+            meta["condition"] = metadata_override["condition"]
+        raw._attune_metadata = meta
+        return raw
+    raise ValueError("Unsupported file type. Upload EDF, BDF, GDF, FIF, SET, MAT or a recording ZIP.")
 
 
 def _load_with_mne(raw_bytes: bytes, suffix: str) -> mne.io.BaseRaw:
@@ -170,7 +155,9 @@ def _load_with_mne(raw_bytes: bytes, suffix: str) -> mne.io.BaseRaw:
         path = Path(temp_dir) / f"{stem}{suffix}"
         path.write_bytes(raw_bytes)
         try:
-            return mne.io.read_raw(path, preload=True, verbose=False)
+            return read_native(path)
+        except ValueError:
+            raise
         except Exception as exc:
             raise ValueError(
                 f"Could not read the {suffix.upper()} recording. "
@@ -319,133 +306,165 @@ def _find_labels(entries: list[tuple[str, Any]]) -> list[str] | None:
     return None
 
 
-def _candidate_score(key: str, array: np.ndarray) -> int:
-    normalized = _normalized_key(key)
-    score = int(array.size)
-    if normalized in _DATA_KEYS:
-        score *= 10
-    if array.shape[0] in _KNOWN_CHANNEL_COUNTS or array.shape[1] in _KNOWN_CHANNEL_COUNTS:
-        score *= 2
-    return score
-
-
-def _select_mat_array(entries: list[tuple[str, Any]]) -> np.ndarray:
-    candidates: list[tuple[int, np.ndarray]] = []
-    for key, value in entries:
-        if not isinstance(value, np.ndarray):
-            continue
-        if not np.issubdtype(value.dtype, np.number):
-            continue
-        if value.ndim not in {2, 3} or min(value.shape) < 2:
-            continue
-        candidates.append((_candidate_score(key, value), value))
-
-    if not candidates:
-        raise ValueError("No numeric EEG data array was found in the MAT file.")
-    return max(candidates, key=lambda item: item[0])[1]
-
-
-def _normalize_mat_array(
-    array: np.ndarray,
-    labels: list[str] | None,
-) -> tuple[np.ndarray, list[str] | None]:
-    data = np.asarray(array, dtype=np.float64)
-
-    if data.ndim == 3:
-        if labels and data.shape[1] == len(labels):
-            data = np.concatenate([data[index] for index in range(data.shape[0])], axis=1)
-        elif labels and data.shape[0] == len(labels):
-            data = np.concatenate([data[:, :, index] for index in range(data.shape[2])], axis=1)
-        elif data.shape[1] in _KNOWN_CHANNEL_COUNTS:
-            data = np.concatenate([data[index] for index in range(data.shape[0])], axis=1)
-        elif data.shape[0] in _KNOWN_CHANNEL_COUNTS:
-            data = np.concatenate([data[:, :, index] for index in range(data.shape[2])], axis=1)
-        else:
-            raise ValueError("Could not determine the channel axis in the MAT data array.")
-
-    if data.ndim != 2:
-        raise ValueError("The MAT file does not contain a two-dimensional EEG array.")
-
-    if labels:
-        if data.shape[0] == len(labels):
-            return data, labels
-        if data.shape[1] == len(labels):
-            return data.T, labels
-        raise ValueError(f"Found {len(labels)} channel labels but data shape {data.shape} does not match.")
-
-    if data.shape[0] in _KNOWN_CHANNEL_COUNTS:
-        return data, None
-    if data.shape[1] in _KNOWN_CHANNEL_COUNTS:
-        return data.T, None
-    raise ValueError(
-        f"Could not determine the channel axis in data shape {data.shape}. "
-        "Provide named channels or a 19/26-channel array."
-    )
-
-
-def _default_labels(channel_count: int) -> list[str] | None:
-    if channel_count == 19:
-        return list(_NINETEEN_1020)
-    if channel_count == 26:
-        return list(EXPECTED_CHANNELS)
-    return None
-
-
-def _scale_mat_units(data: np.ndarray) -> np.ndarray:
-    """Convert MAT EEG amplitudes from V, mV, µV, nV or ADC-like units to volts."""
-    eeg_data = np.asarray(data, dtype=np.float64)
-    if not np.any(np.isfinite(eeg_data)):
-        raise ValueError("The EEG data contains no finite values.")
-
-    med_ptp = float(np.nanmedian(np.ptp(eeg_data, axis=-1)))
-    if med_ptp > 5000.0:
-        # ADC counts/nanovolts: normalize the constant scale to a typical 50 µV
-        # resting EEG standard deviation. This preserves relative bandpower/PLV.
-        return 50e-6 * (eeg_data / (float(np.nanstd(eeg_data)) + 1e-12))
-    if med_ptp > 1.0:
-        return eeg_data * 1e-6
-    if med_ptp > 1e-3:
-        return eeg_data * 1e-3
-    return eeg_data
-
-
-def _raw_from_array(
-    data: np.ndarray,
-    labels: list[str] | None,
-    sfreq: float | None,
-) -> mne.io.BaseRaw:
-    if labels is None:
-        labels = _default_labels(data.shape[0])
-    if labels is None:
-        raise ValueError("Channel names are required for recordings with more than 26 channels.")
-    if len(labels) != data.shape[0]:
-        raise ValueError("Channel label count does not match the EEG data array.")
-
-    if sfreq is None:
-        sfreq = 128.0 if len(labels) == 19 else 250.0
-    if not 1.0 <= sfreq <= 100_000.0:
-        raise ValueError("The sampling rate in the MAT file is invalid.")
-
-    info = mne.create_info(list(labels), float(sfreq), ch_types="eeg")
-    return mne.io.RawArray(data, info, verbose=False)
-
-
-def _mat_bytes_to_raw(raw_bytes: bytes) -> mne.io.BaseRaw:
+def inspect_mat_bytes(raw_bytes: bytes) -> dict[str, Any]:
+    """Inspect a MAT (v5-v7.2 or v7.3) file and return 2D array candidates and any embedded metadata."""
     entries = _mat_entries(raw_bytes)
-    array = _select_mat_array(entries)
+    variables: list[dict[str, Any]] = []
+    for key, value in entries:
+        if isinstance(value, np.ndarray) and value.dtype.kind in "fiu" and value.ndim == 2:
+            variables.append(
+                {
+                    "name": key,
+                    "shape": [int(value.shape[0]), int(value.shape[1])],
+                    "dtype": str(value.dtype),
+                }
+            )
     labels = _find_labels(entries)
-    data, labels = _normalize_mat_array(array, labels)
-    data = _scale_mat_units(data)
-    return _raw_from_array(data, labels, _find_sfreq(entries))
+    sfreq = _find_sfreq(entries)
+    values = {_normalized_key(k): v for k, v in entries}
+    units = next(
+        (_coerce_labels(values[k]) for k in ("units", "unit", "voltageunits", "dataunits") if k in values),
+        None,
+    )
+    unit = units[0] if units and len(set(units)) == 1 else None
+    condition = _decode_text(values.get("condition"))
+    reference = _decode_text(values.get("reference"))
+    missing: list[str] = []
+    if not variables:
+        missing.append("data_variable")
+    if not labels:
+        missing.append("labels")
+    if sfreq is None:
+        missing.append("sfreq")
+    if not unit:
+        missing.append("units")
+    return {
+        "variables": variables,
+        "detected": {
+            "data_variable": variables[0]["name"] if len(variables) == 1 else None,
+            "labels": labels,
+            "sfreq": sfreq,
+            "units": unit,
+            "condition": condition,
+            "reference": reference,
+        },
+        "missing": missing,
+    }
 
 
-def _iter_h5_datasets(group: h5py.Group, prefix: str = ""):
-    for name, item in group.items():
+def _select_mat_array(
+    entries: list[tuple[str, Any]],
+    channel_count: int,
+    preferred_name: str | None = None,
+) -> np.ndarray:
+    candidates = [
+        (key, value)
+        for key, value in entries
+        if isinstance(value, np.ndarray)
+        and value.dtype.kind in "fiu"
+        and value.ndim == 2
+        and channel_count in value.shape
+    ]
+    if preferred_name:
+        exact = [value for key, value in candidates if key == preferred_name or _normalized_key(key) == _normalized_key(preferred_name)]
+        if len(exact) == 1:
+            return exact[0]
+        if not exact:
+            raise ValueError(f"Selected MAT variable '{preferred_name}' does not match {channel_count} channels.")
+    named = [value for key, value in candidates if _normalized_key(key) in _DATA_KEYS]
+    possible = named or [value for _, value in candidates]
+    if len(possible) != 1:
+        raise ValueError("Provide one continuous, uniquely identifiable EEG data array matching the labels.")
+    return possible[0]
+
+
+def _mat_bytes_to_raw(
+    raw_bytes: bytes,
+    metadata_override: dict[str, Any] | None = None,
+) -> mne.io.BaseRaw:
+    entries = _mat_entries(raw_bytes)
+    override = metadata_override or {}
+
+    raw_labels = override.get("channels") or override.get("labels")
+    labels = (
+        [str(item).strip() for item in raw_labels if str(item).strip()]
+        if isinstance(raw_labels, list) and raw_labels
+        else _find_labels(entries)
+    )
+    raw_sfreq = override.get("sfreq")
+    sfreq = (
+        float(raw_sfreq)
+        if isinstance(raw_sfreq, (int, float)) and np.isfinite(raw_sfreq)
+        else _find_sfreq(entries)
+    )
+    if not labels or sfreq is None:
+        raise ValueError("MAT files require explicit electrode names and sampling-rate metadata.")
+
+    preferred_var = override.get("data_variable") if isinstance(override.get("data_variable"), str) else None
+    array = _select_mat_array(entries, len(labels), preferred_name=preferred_var)
+    if array.ndim != 2:
+        raise ValueError("Export continuous 2D MAT data with one unambiguous labelled channel axis.")
+
+    orientation = override.get("orientation")
+    if orientation == "channels_by_samples":
+        if array.shape[0] != len(labels):
+            raise ValueError("Selected data array rows do not match the declared channel count.")
+        data = array
+    elif orientation == "samples_by_channels":
+        if array.shape[1] != len(labels):
+            raise ValueError("Selected data array columns do not match the declared channel count.")
+        data = array.T
+    else:
+        if sum(n == len(labels) for n in array.shape) != 1:
+            raise ValueError("Export continuous 2D MAT data with one unambiguous labelled channel axis.")
+        data = array if array.shape[0] == len(labels) else array.T
+
+    values = {_normalized_key(k): v for k, v in entries}
+    override_unit = override.get("units") if isinstance(override.get("units"), str) and override.get("units").strip() else None
+    if override_unit:
+        unit = override_unit.strip()
+        unit_source = "User-confirmed MAT voltage units: " + unit
+    else:
+        units = next((_coerce_labels(values[k]) for k in ("units", "unit", "voltageunits", "dataunits") if k in values), None)
+        if not units or len(set(units)) != 1:
+            raise ValueError("Declare calibrated voltage units for the MAT recording.")
+        unit = units[0]
+        unit_source = "Declared MAT voltage units: " + unit
+
+    raw = array_recording(data, labels, sfreq, unit, _coerce_labels(values.get("types")))
+    raw._attune_metadata = {
+        "format": "MAT",
+        "units": unit_source,
+        "reference": (
+            override.get("reference")
+            if isinstance(override.get("reference"), str) and override.get("reference").strip()
+            else _decode_text(values.get("reference"))
+        ),
+        "condition": (
+            override.get("condition")
+            if isinstance(override.get("condition"), str) and override.get("condition").strip()
+            else _decode_text(values.get("condition"))
+        ),
+    }
+    return raw
+
+
+def _iter_h5_datasets(group, prefix="", visited=None):
+    visited = set() if visited is None else visited
+    if group.id in visited or len(visited) >= 4096:
+        raise ValueError("Repeated or excessive groups in the MAT recording.")
+    visited.add(group.id)
+    for name in group:
+        if not isinstance(group.get(name, getlink=True), h5py.HardLink):
+            raise ValueError("MAT recordings must be self-contained.")
+        item = group[name]
         path = f"{prefix}/{name}" if prefix else name
         if isinstance(item, h5py.Dataset):
+            if item.external or item.is_virtual or item.nbytes > 64 * 1024 * 1024:
+                raise ValueError("MAT dataset is external or exceeds the supported decoded size.")
             yield path, item
         elif isinstance(item, h5py.Group):
-            yield from _iter_h5_datasets(item, path)
+            yield from _iter_h5_datasets(item, path, visited)
 
 
 def _h5_char_text(value: Any) -> str | None:
@@ -476,7 +495,8 @@ def _h5_reference_value(handle: h5py.File, reference: Any, depth: int = 0) -> An
             return _h5_char_text(value)
         return value
     if isinstance(item, h5py.Group):
-        return {name: _h5_reference_value(handle, child.ref, depth + 1) for name, child in item.items()}
+        return {name: _h5_reference_value(handle, item[name].ref, depth + 1) for name in item
+                if isinstance(item.get(name, getlink=True), h5py.HardLink)}
     return None
 
 
@@ -484,7 +504,10 @@ def _h5_entries(payload: bytes) -> list[tuple[str, Any]]:
     entries: list[tuple[str, Any]] = []
     try:
         with h5py.File(io.BytesIO(payload), "r") as handle:
-            for path, dataset in _iter_h5_datasets(handle):
+            datasets = list(_iter_h5_datasets(handle))
+            if sum(dataset.nbytes for _, dataset in datasets) > 128 * 1024 * 1024:
+                raise ValueError("Decoded MAT arrays exceed the supported size.")
+            for path, dataset in datasets:
                 try:
                     value = dataset[()]
                 except Exception:
@@ -510,10 +533,8 @@ def _char_label_score(labels: list[str]) -> int:
         return -1
 
     score = 0
-    if len(labels) in _KNOWN_CHANNEL_COUNTS:
-        score += 100
     for label in labels:
-        normalized = _normalize_label(label)
+        normalized = normalized_name(label)
         if normalized and normalized in _TARGET_BY_NORMALIZED:
             score += 20
         elif len(label) <= 8:
@@ -540,79 +561,3 @@ def _decode_char_matrix(value: np.ndarray) -> list[str] | None:
     if not scored:
         return None
     return max(scored, key=lambda item: item[0])[1]
-
-
-def _normalize_label(label: str) -> str | None:
-    normalized = re.sub(r"[^a-z0-9]", "", str(label).lower())
-    if normalized.startswith("eeg"):
-        normalized = normalized[3:]
-    for suffix in ("ref", "average", "avg", "le", "m1", "m2", "a1", "a2"):
-        if normalized.endswith(suffix) and normalized[: -len(suffix)]:
-            normalized = normalized[: -len(suffix)]
-            break
-    if normalized in _ALIASES:
-        return re.sub(r"[^a-z0-9]", "", _ALIASES[normalized].lower())
-    return normalized or None
-
-
-def harmonize_to_26_channels(raw: mne.io.BaseRaw) -> mne.io.BaseRaw:
-    """Map 19/26/>26-channel named recordings onto the TDBRAIN 26-channel order.
-
-    Missing target channels (for example FC/CP channels in a standard 19-channel
-    recording) are interpolated from the standard 10-20 montage. Recordings that
-    lack both frontal and posterior core electrodes raise ``ValueError``.
-    """
-    mapped: dict[str, int] = {}
-    for index, channel in enumerate(raw.ch_names):
-        normalized = _normalize_label(channel)
-        if normalized is None:
-            continue
-        target = _TARGET_BY_NORMALIZED.get(normalized)
-        if target and target not in mapped:
-            mapped[target] = index
-
-    available = set(mapped)
-    if not available.intersection(_CORE_FRONTAL) or not available.intersection(_CORE_POSTERIOR):
-        missing_frontal = sorted(_CORE_FRONTAL - available)
-        missing_posterior = sorted(_CORE_POSTERIOR - available)
-        raise ValueError(
-            "Missing core frontal/posterior electrodes. "
-            f"Frontal missing: {', '.join(missing_frontal) or 'none'}; "
-            f"posterior missing: {', '.join(missing_posterior) or 'none'}."
-        )
-
-    if len(mapped) < 4:
-        raise ValueError("Too few recognizable 10-20 channels were found in the recording.")
-
-    source = raw.get_data()
-    sfreq = float(raw.info["sfreq"])
-    if source.shape[1] == 0:
-        raise ValueError("The recording contains no samples.")
-
-    data = np.zeros((len(EXPECTED_CHANNELS), source.shape[1]), dtype=np.float64)
-    for target, source_index in mapped.items():
-        data[EXPECTED_CHANNELS.index(target)] = source[source_index]
-
-    info = mne.create_info(list(EXPECTED_CHANNELS), sfreq, ch_types="eeg")
-    harmonized = mne.io.RawArray(data, info, verbose=False)
-
-    missing = [channel for channel in EXPECTED_CHANNELS if channel not in mapped]
-    if not missing:
-        return harmonized
-
-    try:
-        montage = mne.channels.make_standard_montage("standard_1020")
-        harmonized.set_montage(
-            montage,
-            match_case=False,
-            on_missing="ignore",
-            verbose=False,
-        )
-        harmonized.info["bads"] = missing
-        harmonized.interpolate_bads(reset_bads=True, verbose=False)
-    except Exception as exc:
-        raise ValueError(
-            "Could not interpolate the missing channels needed for the 26-channel model."
-        ) from exc
-
-    return harmonized

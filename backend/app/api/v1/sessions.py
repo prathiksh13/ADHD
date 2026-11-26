@@ -4,8 +4,8 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, Query
 
-from app.auth.dependencies import CurrentUser
 from app.attention_schemas import ActivityCompletion
+from app.auth.dependencies import CurrentUser
 from app.core.errors import ApiError
 from app.repositories.dependencies import get_repository
 from app.repositories.firestore import Repository, path

@@ -91,10 +91,12 @@ interface BackendSyncContextValue {
   /** Null until the participant first grants consent (nothing exists to export or erase). */
   subjectId: string | null;
   /** Data rights. Each throws an Error with user-safe wording on failure. */
-  exportData: () => Promise<{ filename: string; json: string }>;
+  exportData: (scope?: "all" | "activities" | "eeg" | "reports") => Promise<{ filename: string; json: string }>;
   loadAccessLog: () => Promise<AccessLogEntry[]>;
   /** Irreversible; the caller must have collected the typed confirmation first. */
   eraseData: () => Promise<DataErasureResult>;
+  /** Irreversible; deletes research data, subject record, and Firebase account. */
+  deleteAccount: () => Promise<Record<string, unknown>>;
   /** Caregiver sharing (owner only). Each throws an Error with user-safe wording on failure. */
   listCaregivers: () => Promise<CaregiverShare[]>;
   shareWithCaregiver: (caregiverId: string) => Promise<CaregiverShare>;
@@ -290,17 +292,20 @@ export function BackendSyncProvider({
     [controller, subjectId],
   );
 
-  const exportData = useCallback(async () => {
-    if (!subjectId) {
-      throw new Error("There is no saved data to export yet.");
-    }
+  const exportData = useCallback(
+    async (scope: "all" | "activities" | "eeg" | "reports" = "all") => {
+      if (!subjectId) {
+        throw new Error("There is no saved data to export yet.");
+      }
 
-    try {
-      return await controller.exportData(subjectId);
-    } catch (error) {
-      throw new Error(describeSyncError(error), { cause: error });
-    }
-  }, [controller, subjectId]);
+      try {
+        return await controller.exportData(subjectId, new Date(), scope);
+      } catch (error) {
+        throw new Error(describeSyncError(error), { cause: error });
+      }
+    },
+    [controller, subjectId],
+  );
 
   const loadAccessLog = useCallback(async () => {
     if (!subjectId) {
@@ -330,6 +335,19 @@ export function BackendSyncProvider({
     // Consent is now withdrawn and server data is gone: reload what the screens show.
     await refresh();
     return result;
+  }, [controller, refresh, subjectId]);
+
+  const deleteAccount = useCallback(async () => {
+    if (!subjectId) {
+      throw new Error("There is no account record to delete yet.");
+    }
+    try {
+      const result = await controller.deleteAccount(subjectId);
+      await refresh();
+      return result;
+    } catch (error) {
+      throw new Error(describeSyncError(error), { cause: error });
+    }
   }, [controller, refresh, subjectId]);
 
   const listCaregivers = useCallback(async () => {
@@ -551,6 +569,7 @@ export function BackendSyncProvider({
       exportData,
       loadAccessLog,
       eraseData,
+      deleteAccount,
       listCaregivers,
       shareWithCaregiver,
       stopSharing,
@@ -584,6 +603,7 @@ export function BackendSyncProvider({
       exportData,
       loadAccessLog,
       eraseData,
+      deleteAccount,
       listCaregivers,
       shareWithCaregiver,
       stopSharing,

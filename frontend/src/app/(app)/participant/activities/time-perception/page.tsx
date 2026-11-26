@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Time Perception task: watch a circle for a few seconds, then reproduce how long it was shown.",
 };
 
+export const instant = false;
+
 export default function TimePerceptionPage() {
   return <TimePerceptionActivity />;
 }

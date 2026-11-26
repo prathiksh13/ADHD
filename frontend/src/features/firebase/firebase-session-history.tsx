@@ -70,8 +70,8 @@ export function FirebaseSessionHistory() {
               title="No saved application sessions"
               description="Enable account data synchronization, then complete a scored scored CPT run. "
               action={
-                <ButtonLink href="/participant/digital-twin" variant="outline">
-                  Account data settings
+                <ButtonLink href="/participant/data" variant="outline">
+                  Data &amp; privacy settings
                 </ButtonLink>
               }
             />

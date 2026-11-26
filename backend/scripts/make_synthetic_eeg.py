@@ -22,7 +22,7 @@ def main():
     data = rng.normal(0, 10e-6, (len(EXPECTED_CHANNELS), samples))
     data += 5e-6 * np.sin(2 * np.pi * 10 * time)
     savemat(
-        output, {"EEG": {"data": data, "srate": 250.0, "labels": np.asarray(EXPECTED_CHANNELS, dtype=object)}}
+        output, {"EEG": {"data": data, "srate": 250.0, "units": "V", "labels": np.asarray(EXPECTED_CHANNELS, dtype=object)}}
     )
 
 

@@ -8,16 +8,16 @@ export function LogoMark({ className }: { className?: string }) {
       aria-hidden="true"
       className={cn("size-9 shrink-0", className)}
     >
-      <rect width="40" height="40" rx="11" fill="#12857c" />
+      <rect width="40" height="40" rx="11" fill="var(--color-brand-600)" />
       <path
         d="M7 21h5l3-8 5 17 4-12 3 6h6"
         fill="none"
-        stroke="#ecfdf8"
+        stroke="#ffffff"
         strokeWidth="2.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="33" cy="24" r="1.8" fill="#a8e8dd" />
+      <circle cx="33" cy="24" r="1.8" fill="var(--color-brand-200)" />
     </svg>
   );
 }
@@ -58,7 +58,7 @@ export function Logo({
           <span
             className={cn(
               "mt-1 text-[0.625rem] font-medium uppercase tracking-[0.16em]",
-              onDark ? "text-white/50" : "text-ink-subtle",
+              onDark ? "text-white/75" : "text-ink-subtle",
             )}
           >
             Personal workspace

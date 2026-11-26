@@ -8,13 +8,11 @@ import {
   query,
   runTransaction,
   serverTimestamp,
-  setDoc,
   Timestamp,
   updateDoc,
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import type { Firestore } from "firebase/firestore";
-import { buildDigitalTwinProfile } from "@/features/digital-twin/digital-twin-profile-data";
 import { FirebaseOperationError, normalizeFirebaseError } from "@/lib/firebase/firebase-errors";
 import type {
   FirebaseAccountSnapshot,
@@ -477,56 +475,11 @@ function toFirestoreCptSummary(
   };
 }
 
-function toFirestoreDigitalTwin(
-  runs: readonly CptRunSummary[],
-): Omit<
-  FirebaseDigitalTwinSnapshot,
-  "updatedAt" | "observationStart" | "observationEnd"
-> & {
-  updatedAt: ReturnType<typeof serverTimestamp>;
-  observationStart: Timestamp | null;
-  observationEnd: Timestamp | null;
-} {
-  const profile = buildDigitalTwinProfile(runs);
-
-  return {
-    sourceRunIds: profile.scoredRuns.map((run) => run.id),
-    sourceRunCount: profile.scoredRuns.length,
-    trialCount: profile.aggregate.trialCount,
-    targetCount: profile.aggregate.targetCount,
-    nonTargetCount: profile.aggregate.nonTargetCount,
-    responseCount: profile.aggregate.responseCount,
-    hitCount: profile.aggregate.hitCount,
-    missCount: profile.aggregate.missCount,
-    falseAlarmCount: profile.aggregate.falseAlarmCount,
-    correctRejectionCount: profile.aggregate.correctRejectionCount,
-    accuracyPercent: profile.aggregate.accuracyPercent,
-    meanHitReactionTimeMs: profile.aggregate.meanHitReactionTimeMs,
-    validReactionTimeCount: profile.aggregate.validReactionTimeCount,
-    hitReactionTimeTotalMs: profile.aggregate.hitReactionTimeTotalMs ?? 0,
-    baselineRunId: profile.baselineRun?.id ?? null,
-    latestRunId: profile.latestRun?.id ?? null,
-    accuracyDelta: profile.baselineComparison?.accuracyDelta ?? null,
-    reactionTimeDelta: profile.baselineComparison?.reactionTimeDelta ?? null,
-    completeTrialLogCount: profile.completeTrialLogCount,
-    consistentTrialCount: profile.consistentTrialCount,
-    observationStart: profile.observationWindow?.start
-      ? Timestamp.fromDate(new Date(profile.observationWindow.start))
-      : null,
-    observationEnd: profile.observationWindow?.end
-      ? Timestamp.fromDate(new Date(profile.observationWindow.end))
-      : null,
-    updatedAt: serverTimestamp(),
-    schemaVersion: SCHEMA_VERSION,
-    dataProvenance: DATA_PROVENANCE,
-  };
-}
-
 export async function saveFirebaseCptRun(
   db: Firestore,
   uid: string,
   run: CptRunSummary,
-): Promise<FirebaseDigitalTwinSnapshot> {
+): Promise<void> {
   try {
     if (run.mode !== "scored") {
       throw new FirebaseOperationError(
@@ -563,34 +516,6 @@ export async function saveFirebaseCptRun(
         });
       }
     });
-
-    const persistedAccount = await loadFirebaseAccountSnapshot(db, uid);
-    const twinRef = doc(db, "users", uid, "digitalTwin", "current");
-    try {
-      await setDoc(
-        twinRef,
-        toFirestoreDigitalTwin(persistedAccount.activityRuns),
-        { merge: true },
-      );
-    } catch {
-      throw new FirebaseOperationError(
-        "partial-save",
-        "The CPT summary and session metadata were saved, but the Digital Twin snapshot could not be updated. Refresh account data and retry with another scored run.",
-      );
-    }
-    const twinSnapshot = await getDoc(twinRef);
-    const twin = twinSnapshot.exists()
-      ? toDigitalTwinSnapshot(twinSnapshot.data())
-      : null;
-
-    if (!twin) {
-      throw new FirebaseOperationError(
-        "partial-save",
-        "The CPT summary and session metadata were saved, but the Digital Twin snapshot could not be verified.",
-      );
-    }
-
-    return twin;
   } catch (error) {
     throw normalizeFirebaseError(error);
   }

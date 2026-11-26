@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Stop-Signal task with practice and scored trials, an adaptive stop-signal delay and SSRT.",
 };
 
+export const instant = false;
+
 export default function StopSignalPage() {
   return <StopSignalActivity />;
 }

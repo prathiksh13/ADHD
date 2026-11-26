@@ -137,7 +137,7 @@ export function ActivityTrend({ runs }: { runs: ActivityRecord[] }) {
                   type="linear"
                   dataKey="value"
                   name={latest.columns[0]}
-                  stroke="#446b59"
+                  stroke="var(--color-brand-600)"
                   isAnimationActive={false}
                   connectNulls={false}
                 />

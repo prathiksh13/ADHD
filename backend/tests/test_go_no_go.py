@@ -104,10 +104,10 @@ def test_end_to_end_session_is_scored_by_the_server_and_included_in_the_activity
     assert summaries[0]["metrics"]["commissionErrorCount"] == 1
     assert summaries[0]["calculationVersion"] == "backend-go-no-go-scoring-v1"
 
-    # The activity profile includes this task; CPT progress and reports stay CPT-only.
+    # Digital Twin is retired; the scored summary remains available on its own.
     sid = subject["id"]
     twin = client.get(f"/api/v1/subjects/{sid}/digital-twin", headers=participant_headers).json()
-    assert twin["status"] == "insufficient_data" and twin["version"] == 1
+    assert twin["status"] == "insufficient_data" and twin["version"] == 0
     progress = client.get(f"/api/v1/subjects/{sid}/progress", headers=participant_headers).json()
     assert progress["summaryCount"] == 0
     report = client.post(

@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Continuous Performance Task with trial activities, scored runs and your saved results.",
 };
 
+export const instant = false;
+
 export default function CptPage() {
   return <CptActivity />;
 }

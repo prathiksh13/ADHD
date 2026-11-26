@@ -274,7 +274,7 @@ export function TimePerceptionActivity() {
             <CardDescription>
               {sync
                 ? "With your research consent the run is sent to the research backend, which checks the trials and calculates the results."
-                : "Enable Firebase saving above to keep this summary in your account. Saved results appear in activity history, progress, sessions and Digital Twin."}
+                : "Enable Firebase saving above to keep this summary in your account. Saved results appear in activity history and progress."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -293,11 +293,11 @@ export function TimePerceptionActivity() {
             {sync && sync.consent.status !== "granted" ? (
               <Alert tone="info" title="Not saved">
                 Research consent has not been granted, so this run was not saved. You can grant it on the
-                Digital Twin page.
+                Data & Privacy page.
               </Alert>
             ) : null}
             <p className="text-xs text-ink-subtle">
-Scored results update your progress and Digital Twin activity view.
+Scored results update your activity history and progress.
             </p>
             <div className="flex flex-wrap gap-3">
               <Button onClick={() => start("scored")}>Run again</Button>

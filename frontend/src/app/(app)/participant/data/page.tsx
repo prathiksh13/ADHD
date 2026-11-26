@@ -6,6 +6,8 @@ export const metadata: Metadata = {
   description: "Manage account saving and the data controls available for your current connection.",
 };
 
+export const instant = false;
+
 export default function DataPrivacyPage() {
   return <DataPrivacyView />;
 }

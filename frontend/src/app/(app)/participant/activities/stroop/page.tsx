@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Stroop task: choose the ink colour of a colour word, with practice and scored trials.",
 };
 
+export const instant = false;
+
 export default function StroopPage() {
   return <StroopActivity />;
 }

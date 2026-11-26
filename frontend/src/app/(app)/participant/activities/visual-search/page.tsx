@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Visual Search task: decide whether a red T is hidden among other letters, with practice and scored trials.",
 };
 
+export const instant = false;
+
 export default function VisualSearchPage() {
   return <VisualSearchActivity />;
 }

@@ -59,7 +59,7 @@ export function FirebaseParticipantDashboard() {
       <PageHeader
         eyebrow="Participant workspace"
         title={`Welcome, ${account.profile.displayName}`}
-        description="Your authenticated participant account, optional saved CPT summaries, and resting-state EEG ADHD screening. Results are research estimates, not diagnoses."
+        description="Your authenticated participant account, optional saved CPT summaries, and resting-state EEG signal analysis."
         meta={
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="success" dot>Firebase account</Badge>
@@ -113,10 +113,8 @@ export function FirebaseParticipantDashboard() {
         </Alert>
       ) : null}
 
-      <Alert tone="info" title="EEG ADHD screening available">
-        Upload an EEG recording for a research-model ADHD or Control estimate.
-        Files are processed transiently and are not saved to this account.
-        Results are not diagnoses.
+      <Alert tone="info" title="EEG signal analysis">
+        Upload a resting EEG recording to review scalp maps, waveforms and channel coverage.
       </Alert>
 
       <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -201,9 +199,9 @@ export function FirebaseParticipantDashboard() {
             </div>
             <div className="flex items-start justify-between gap-3 border-b border-line py-3">
               <div>
-                <p className="text-sm font-medium text-ink">EEG screening</p>
+                <p className="text-sm font-medium text-ink">EEG recording analysis</p>
                 <p className="mt-0.5 text-xs leading-5 text-ink-subtle">
-                  EEG files are analyzed transiently; files and results are not saved.
+                  Recordings are processed transiently. Saving a summary requires consent.
                 </p>
               </div>
               <Badge tone="success">Available</Badge>
@@ -219,8 +217,8 @@ export function FirebaseParticipantDashboard() {
             </div>
           </CardContent>
           <div className="flex justify-end px-5 pb-4">
-            <ButtonLink href="/participant/digital-twin" variant="outline" size="sm">
-              View Digital Twin summary
+            <ButtonLink href="/participant/progress" variant="outline" size="sm">
+              View progress
               <ArrowRight aria-hidden="true" className="size-3.5" />
             </ButtonLink>
           </div>

@@ -1,0 +1,11 @@
+#!/bin/sh
+if [ -x "backend/.venv/Scripts/python.exe" ]; then
+  "backend/.venv/Scripts/python.exe" scripts/check_secrets.py
+elif command -v python3 >/dev/null 2>&1; then
+  python3 scripts/check_secrets.py
+elif command -v python >/dev/null 2>&1; then
+  python scripts/check_secrets.py
+else
+  echo "Warning: Python not found for pre-commit secret check." >&2
+  exit 0
+fi

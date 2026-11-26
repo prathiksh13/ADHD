@@ -18,11 +18,11 @@ const baseStyles =
 
 const variantStyles: Record<ButtonVariant, string> = {
   primary:
-    "bg-brand-700 text-white shadow-sm hover:bg-brand-800 active:bg-brand-900",
+    "bg-action text-white shadow-sm hover:bg-brand-700 active:bg-brand-800",
   secondary: "bg-ink text-white shadow-sm hover:bg-ink/90",
   outline:
     "border border-line-strong bg-surface text-ink shadow-sm hover:border-brand-300 hover:bg-brand-50",
-  ghost: "text-ink-muted hover:bg-slate-100 hover:text-ink",
+  ghost: "text-ink-muted hover:bg-sand-100 hover:text-ink",
   danger: "bg-danger text-white shadow-sm hover:bg-danger/90",
   inverse: "bg-white text-ink shadow-sm hover:bg-brand-50",
   "outline-inverse":

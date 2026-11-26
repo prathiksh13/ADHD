@@ -1,7 +1,39 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# Attune (ADHD_PROJECT) consolidated .gitignore
 
-# dependencies
-/node_modules
+# === Sensitive credentials & local environment files ===
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+!backend/archive/postgresql_legacy/postgresql.env.example
+
+client_secret*.json
+**/client_secret*.json
+service-account*.json
+**/service-account*.json
+**/*service_account*.json
+firebase-adminsdk*.json
+**/firebase-adminsdk*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.token
+.secrets/
+secrets/
+
+# === OneDrive synchronization conflicts & temp sync files ===
+*-LAPTOP-1T9IQSEB*
+*[-_]conflict*
+~$*
+*.tmp
+*.bak
+
+# === Frontend-generated files (Next.js / React / TypeScript) ===
+node_modules/
 /frontend/node_modules/
 /.pnp
 .pnp.*
@@ -11,59 +43,93 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
-/coverage
-
-# next.js
-/.next/
+.next/
 /frontend/.next/
-/frontend/out/
-/frontend/build/
 /out/
+/frontend/out/
+/build/
+/frontend/build/
+/dist/
+/frontend/dist/
+.vercel
+*.tsbuildinfo
+frontend/next-env.d.ts
 
-# production
-/build
+/coverage/
+/frontend/coverage/
+/frontend/test-results/
+/frontend/playwright-report/
+/frontend/blob-report/
 
-# misc
-.DS_Store
-*.pem
-
-# debug
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing examples only)
-.env*
-**/client_secret*.json
-!.env.example
-!**/.env.example
-
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-frontend/next-env.d.ts
-
-# Python backend
+# === Backend-generated files (Python / FastAPI / Pytest / Ruff) ===
+.venv/
+venv/
 /backend/.venv/
 **/__pycache__/
 *.py[cod]
+*$py.class
+.pytest_cache/
 /backend/.pytest_cache/
-/backend/.mypy_cache/
+.ruff_cache/
 /backend/.ruff_cache/
+.mypy_cache/
+/backend/.mypy_cache/
+*.egg-info/
+/backend/build/
+/backend/dist/
+.coverage
 /backend/.coverage
+htmlcov/
 /backend/htmlcov/
 
-# test output
-/frontend/test-results/
-/frontend/playwright-report/
-/frontend/blob-report/
-/frontend/coverage/
-/backend/firestore-debug.log
-/backend/ui-debug.log
-/frontend/firebase-debug.log
-/frontend/firestore-debug.log
-/frontend/ui-debug.log
+# === Local & sensitive data (EEG recordings, reports, exports, emulators) ===
+data/raw/
+data/private/
+uploads/
+exports/
+reports/*.pdf
+attune-eeg-*.pdf
+*.edf
+*.bdf
+*.gdf
+*.fif
+*.set
+*.fdt
+*.eeg
+*.vhdr
+*.vmrk
+!frontend/sub-01_ses-01_task-cuereactivity_eeg.edf
+
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+
+.firebase/
+firebase-export-*
+firestore-debug.log*
+firebase-debug.log*
+ui-debug.log*
+pubsub-debug.log*
+*.log
+
+# === Trained EEG model artifacts (explicitly preserved) ===
+!models/best_graph_encoder.pt
+!models/best_xgboost.json
+!models/eeg_model_bundle.json
+
+# === IDE & OS metadata ===
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.iml
+Thumbs.db
+desktop.ini
+.DS_Store
+._*

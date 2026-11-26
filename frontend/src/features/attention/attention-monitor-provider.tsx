@@ -1,11 +1,12 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AttentionRuntime, CAMERA_CONSTRAINTS, EMPTY_MONITOR, cameraError, type CameraPermission } from "./attention-runtime";
+import { AttentionRuntime, CAMERA_CONSTRAINTS, EMPTY_MONITOR, cameraError, getCameraConstraints, type CameraPermission } from "./attention-runtime";
 import { registerTelemetryCapture, clearActivityTelemetry } from "./telemetry-registry";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { createPortal } from "react-dom";
 import { DashboardAttentionAlert } from "./dashboard-attention-alert";
+import { updateUserPreferences, useUserPreferences } from "@/lib/preferences/user-preferences";
 
 const Context = createContext<{
   enabled: boolean; permission: CameraPermission; message: string | null;
@@ -24,14 +25,35 @@ export function AttentionMonitorProvider({ children }: { children: ReactNode }) 
   const [message, setMessage] = useState<string | null>(null);
   const [status, setStatus] = useState(EMPTY_MONITOR);
   const [paused, setPaused] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const prefs = useUserPreferences();
   const [hidden, setHidden] = useState(false);
   const [soundMessage, setSoundMessage] = useState<string | null>(null);
   const [runtime] = useState(() => new AttentionRuntime(setStatus));
   const permissionToken = useRef({ token: 0 });
+
+  useEffect(() => {
+    runtime.configurePreferences({
+      volume: prefs.alertVolume,
+      preset: prefs.alertSound,
+      muted: prefs.alertMuted,
+      cooldownMs: prefs.alertCooldownSeconds * 1000,
+      sustainedMs: prefs.sustainedDistractionSeconds * 1000,
+      cameraId: prefs.selectedCameraId,
+    });
+  }, [
+    runtime,
+    prefs.alertVolume,
+    prefs.alertSound,
+    prefs.alertMuted,
+    prefs.alertCooldownSeconds,
+    prefs.sustainedDistractionSeconds,
+    prefs.selectedCameraId,
+  ]);
+
   const enableSound = useCallback(async () => {
     try {
       await runtime.chime.prime();
+      setStatus((current) => ({ ...current, audioReady: runtime.chime.ready }));
       setSoundMessage(runtime.chime.ready ? "Alert sound is ready. Check your device volume if you cannot hear it." : "Sound is blocked or unavailable. Use Enable sound and allow audio in your browser's site settings.");
     } catch { setSoundMessage("Sound could not start. Check your browser's site audio permission and try again."); }
   }, [runtime]);
@@ -66,9 +88,14 @@ export function AttentionMonitorProvider({ children }: { children: ReactNode }) 
       if (event.target instanceof Element && event.target.closest("[data-attention-activity]")) runtime.noteInteraction();
       void enableSound();
     };
-    document.addEventListener("pointerdown", unlockAudio);
-    document.addEventListener("keydown", unlockAudio);
-    return () => { document.removeEventListener("pointerdown", unlockAudio); document.removeEventListener("keydown", unlockAudio); };
+    document.addEventListener("pointerdown", unlockAudio, { capture: true });
+    document.addEventListener("click", unlockAudio, { capture: true });
+    document.addEventListener("keydown", unlockAudio, { capture: true });
+    return () => {
+      document.removeEventListener("pointerdown", unlockAudio, { capture: true });
+      document.removeEventListener("click", unlockAudio, { capture: true });
+      document.removeEventListener("keydown", unlockAudio, { capture: true });
+    };
   }, [enabled, runtime, enableSound]);
 
   const setEnabled = useCallback(async (next: boolean) => {
@@ -79,9 +106,18 @@ export function AttentionMonitorProvider({ children }: { children: ReactNode }) 
     if (!next) { void runtime.chime.close(); setPermission("idle"); return; }
     if (!navigator.mediaDevices?.getUserMedia) { setPermission("no-camera"); setMessage("Camera access needs HTTPS or localhost and a browser with webcam support."); return; }
     setPermission("requesting");
-    void runtime.chime.prime().catch(() => {});
+    void enableSound();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia(CAMERA_CONSTRAINTS);
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(getCameraConstraints(prefs.selectedCameraId));
+      } catch (err) {
+        if (prefs.selectedCameraId && err instanceof Error && ["OverconstrainedError", "NotFoundError"].includes(err.name)) {
+          stream = await navigator.mediaDevices.getUserMedia(CAMERA_CONSTRAINTS);
+        } else {
+          throw err;
+        }
+      }
       // Permission probe is always stopped immediately, including stale/unmounted requests.
       stream.getTracks().forEach((track) => track.stop());
       if (token !== permissionToken.current.token) return;
@@ -91,15 +127,16 @@ export function AttentionMonitorProvider({ children }: { children: ReactNode }) 
       if (token !== permissionToken.current.token) return;
       const result = cameraError(e); setPermission(result.permission); setMessage(result.message);
     }
-  }, [runtime]);
+  }, [runtime, enableSound, prefs.selectedCameraId]);
   const bind = useCallback((id: string, owner: symbol) => { runtime.bind(id, owner); setPaused(false); }, [runtime]);
   const release = useCallback((owner: symbol) => runtime.release(owner), [runtime]);
-  const start = useCallback((id: string, owner: symbol) => { void runtime.start(id, owner); }, [runtime]);
+  const start = useCallback((id: string, owner: symbol) => { void enableSound(); void runtime.start(id, owner); }, [runtime, enableSound]);
   const pause = useCallback(() => { runtime.cancel(true); setStatus((current) => ({ ...current, running: false, loading: false, metrics: { ...current.metrics, visualCue: false, alertStage: 0 } })); }, [runtime]);
   const togglePause = useCallback(() => { runtime.cancel(true); setPaused((current) => !current); }, [runtime]);
-  const toggleMute = useCallback(() => { setMuted(runtime.toggleMute()); }, [runtime]);
+  const toggleMute = useCallback(() => { const next = runtime.toggleMute(); updateUserPreferences({ alertMuted: next }); }, [runtime]);
   const recalibrate = useCallback(() => runtime.recalibrate(), [runtime]);
   const getSessionTelemetrySummary = useCallback((id: string) => runtime.finish(id), [runtime]);
+  const muted = prefs.alertMuted;
   const value = useMemo(() => ({ enabled, permission, message, status, paused, muted, hidden, setEnabled, togglePause, toggleMute, bind, release, start, pause, getSessionTelemetrySummary, enableSound, testSound, soundMessage, recalibrate }),
     [enabled, permission, message, status, paused, muted, hidden, setEnabled, togglePause, toggleMute, bind, release, start, pause, getSessionTelemetrySummary, enableSound, testSound, soundMessage, recalibrate]);
   const showAlert = enabled && !paused && !hidden && status.running && !status.metrics.calibrating && status.metrics.visualCue;

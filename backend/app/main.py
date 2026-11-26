@@ -129,6 +129,7 @@ def create_app(
         # Allow two recordings (EC + EO) plus multipart overhead; each file is
         # still capped individually by the endpoint.
         path_max_request_bytes={
+            "/inspect-mat": settings.eeg_max_upload_bytes + 1_048_576,
             "/predict": settings.eeg_max_upload_bytes * 2 + 1_048_576,
             "/api/sessions/analyze": 2 * 1_048_576,
             f"{settings.api_v1_prefix}/subjects/{{subject_id}}/eeg-analyses": settings.eeg_max_upload_bytes

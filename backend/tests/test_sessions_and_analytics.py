@@ -109,9 +109,8 @@ def test_cpt_session_is_idempotent_server_scored_and_updates_twin(test_app, part
     assert progress.json()["summaryCount"] == 1
     twin = client.get(f"/api/v1/subjects/{subject['id']}/digital-twin", headers=participant_headers)
     assert twin.status_code == 200
-    assert twin.json()["version"] == 1
+    assert twin.json()["version"] == 0
     assert twin.json()["status"] == "insufficient_data"
-    assert twin.json()["profile"]["metrics"]["summary_count"] == 1
 
     report_payload = {"sessionId": session["id"], "idempotencyKey": "report-cpt-run-0001"}
     report_url = f"/api/v1/subjects/{subject['id']}/reports"
@@ -152,9 +151,8 @@ def test_cpt_session_is_idempotent_server_scored_and_updates_twin(test_app, part
     twin_after_second = client.get(
         f"/api/v1/subjects/{subject['id']}/digital-twin", headers=participant_headers
     ).json()
-    assert twin_after_second["version"] == 2
-    assert twin_after_second["status"] == "available"
-    assert twin_after_second["profile"]["change"]["accuracy_delta_percentage_points"] == -25
+    assert twin_after_second["version"] == 0
+    assert twin_after_second["status"] == "insufficient_data"
     summary_page = client.get(
         f"/api/v1/subjects/{subject['id']}/activity-summaries",
         headers=participant_headers,
@@ -175,7 +173,7 @@ def test_cpt_session_is_idempotent_server_scored_and_updates_twin(test_app, part
         f"/api/v1/subjects/{subject['id']}/digital-twin/history",
         headers=participant_headers,
     )
-    assert [item["version"] for item in history.json()["items"]] == [2, 1]
+    assert history.json()["items"] == []
 
     # A practice run is persisted as events for its session but never becomes a
     # scored ActivitySummary or a Digital Twin source observation.
@@ -195,7 +193,7 @@ def test_cpt_session_is_idempotent_server_scored_and_updates_twin(test_app, part
     assert practice_done.status_code == 200
     repository = app.state.repository
     assert len(repository.list(path("subjects", subject["id"], "activitySummaries"))) == 2
-    assert repository.get(path("subjects", subject["id"], "digitalTwin", "current"))["current_version"] == 2
+    assert repository.get(path("subjects", subject["id"], "digitalTwin", "current")) is None
     assert len(repository.list(path("subjects", subject["id"], "reports"))) == 1
 
 

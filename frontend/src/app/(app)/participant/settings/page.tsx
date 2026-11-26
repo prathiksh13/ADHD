@@ -7,6 +7,8 @@ export const metadata: Metadata = {
   description: "Your profile and practice reminders.",
 };
 
+export const instant = false;
+
 export default function SettingsPage() {
   return (
     <div className="space-y-6">

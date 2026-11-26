@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
-from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.dependencies import CurrentUser
@@ -13,17 +13,28 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.eeg.artifacts import ArtifactError, EegModel
 from app.eeg.inference import analyze_recording
+from app.eeg.ingestion import inspect_mat_bytes
 from app.eeg.preprocessing import EegFileError, EegValidationError
 from app.eeg.schema import EXPECTED_CHANNELS, FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 from app.repositories.dependencies import get_repository
-from app.repositories.firestore import Repository, path
+from app.repositories.firestore import Repository
 from app.services.authorization import (
     audit_access,
     get_subject_for_user,
+    has_active_consent,
     require_active_consent,
     require_participant_owner,
 )
-from app.services.sessions import _require_consent_tx
+from app.services.eeg_records import (
+    create_initial_record,
+    delete_record,
+    generate_and_store_report,
+    get_record,
+    get_report,
+    list_records,
+    update_record_explanation,
+)
+from app.services.llama_explanation import generate_explanation
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["eeg"])
@@ -64,6 +75,10 @@ def health(request: Request) -> dict[str, Any]:
     return {
         "status": "ok" if model_status["available"] else "degraded",
         "model_loaded": model_status["available"],
+        "signal_analysis_available": True,
+        "classification_available": bool(model_status["available"]),
+        "classification_status": "ready" if model_status["available"] else "unavailable",
+        "encoder_loaded": bool(model_status.get("encoder_loaded", False)),
         "artifact_version": model_status["artifact_version"],
         "expected_channels": model_status["expected_channels"],
         "threshold": model_status["threshold"],
@@ -113,27 +128,56 @@ async def _read_upload(upload: UploadFile, *, field: str, limit: int) -> bytes:
     return b"".join(chunks)
 
 
+def _parse_metadata_json(raw: str | None, field: str) -> dict[str, Any] | None:
+    if not raw or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise ApiError(422, "invalid_metadata", f"{field} must be valid JSON.") from exc
+    if not isinstance(parsed, dict):
+        raise ApiError(422, "invalid_metadata", f"{field} must be a JSON object.")
+    return parsed
+
+
+@router.post("/inspect-mat")
+async def inspect_mat(
+    request: Request,
+    file: UploadFile = File(..., description="MAT file to inspect for variables and metadata"),
+) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    payload = await _read_upload(file, field="file", limit=settings.eeg_max_upload_bytes)
+    try:
+        return await run_in_threadpool(inspect_mat_bytes, payload)
+    except ValueError as exc:
+        raise ApiError(422, "invalid_mat_file", str(exc) or "Could not inspect MAT file.") from exc
+
+
 @router.post("/predict")
 async def predict(
     request: Request,
-    restEC_file: UploadFile = File(..., description="Eyes Closed EEG recording"),
+    restEC_file: UploadFile | None = File(None, description="Optional Eyes Closed EEG recording"),
     restEO_file: UploadFile | None = File(None, description="Optional Eyes Open EEG recording"),
+    ec_metadata: str | None = Form(None),
+    eo_metadata: str | None = Form(None),
 ) -> dict[str, Any]:
-    model = _model(request)
-    if model is None or not model.available:
-        reason = model.reason if model is not None else "model_not_loaded"
+    if restEC_file is None and restEO_file is None:
         raise ApiError(
-            503,
-            "eeg_model_unavailable",
-            f"The EEG model is unavailable ({reason}).",
+            422,
+            "missing_eeg_file",
+            "Upload at least one EEG recording (Eyes Closed or Eyes Open).",
         )
-
+    model = _model(request)
     settings: Settings = request.app.state.settings
-    ec_bytes = await _read_upload(
-        restEC_file,
-        field="restEC_file",
-        limit=settings.eeg_max_upload_bytes,
-    )
+    parsed_ec_meta = _parse_metadata_json(ec_metadata, "ec_metadata")
+    parsed_eo_meta = _parse_metadata_json(eo_metadata, "eo_metadata")
+    ec_bytes: bytes | None = None
+    if restEC_file is not None:
+        ec_bytes = await _read_upload(
+            restEC_file,
+            field="restEC_file",
+            limit=settings.eeg_max_upload_bytes,
+        )
     eo_bytes: bytes | None = None
     if restEO_file is not None:
         eo_bytes = await _read_upload(
@@ -143,18 +187,22 @@ async def predict(
         )
 
     try:
-        return await run_in_threadpool(
+        result = await run_in_threadpool(
             analyze_recording,
             ec_bytes,
-            restEC_file.filename,
+            restEC_file.filename if restEC_file is not None else None,
             eo_bytes,
             restEO_file.filename if restEO_file is not None else None,
             model,
             settings,
+            ec_metadata=parsed_ec_meta,
+            eo_metadata=parsed_eo_meta,
         )
+        result["explanation"] = generate_explanation(result, settings, allow_external=False)
+        return result
     except (EegFileError, EegValidationError, ValueError) as exc:
         reason = str(exc) or "The file could not be interpreted as an EEG recording."
-        logger.info("eeg_unscored reason=%s", reason)
+        logger.info("eeg_unscored error_type=%s", type(exc).__name__)
         return {
             "status": "Unscored",
             "prediction": "Unscored",
@@ -177,29 +225,63 @@ async def save_prediction(
     subject_id: UUID,
     request: Request,
     current_user: CurrentUser,
-    restEC_file: UploadFile = File(...),
+    restEC_file: UploadFile | None = File(None),
     restEO_file: UploadFile | None = File(None),
+    ec_metadata: str | None = Form(None),
+    eo_metadata: str | None = Form(None),
+    client_request_id: str | None = Form(None),
     repository: Repository = Depends(get_repository),
 ) -> dict[str, Any]:
     subject = get_subject_for_user(repository, current_user, subject_id, write=True)
     require_participant_owner(current_user, subject)
     require_active_consent(repository, subject_id, "research")
-    result = await predict(request, restEC_file, restEO_file)
-    analysis_id, now = str(uuid4()), datetime.now(UTC)
-    # Keep only server-derived summary metadata. Signal samples and uploaded files stay transient.
-    summary = {key: value for key, value in result.items() if key != "signal_preview"}
+    idempotency_key = client_request_id or request.headers.get("idempotency-key")
+    result = await predict(request, restEC_file, restEO_file, ec_metadata, eo_metadata)
+    settings: Settings = request.app.state.settings
 
-    def write(tx):
-        _require_consent_tx(tx, str(subject_id))
-        tx.set(
-            path("subjects", subject_id, "eegAnalyses", analysis_id),
-            {
-                "result": summary,
-                "created_at": now,
-            },
-        )
+    # 1. Save EEG session immediately after successful analysis (with duplicate prevention).
+    initial_record, deduplicated = create_initial_record(
+        repository,
+        subject_id,
+        result,
+        client_request_id=idempotency_key,
+        ec_filename=restEC_file.filename if restEC_file is not None else None,
+        eo_filename=restEO_file.filename if restEO_file is not None else None,
+    )
+    analysis_id = initial_record["analysis_id"]
+    if deduplicated:
+        return {
+            **result,
+            "analysis_id": analysis_id,
+            "report_id": initial_record.get("report_id"),
+            "report_status": initial_record.get("report_status", "ready"),
+            "report_storage_ref": initial_record.get("report_storage_ref"),
+            "session_status": initial_record.get("session_status", "completed"),
+            "explanation": initial_record.get("explanation") or result.get("explanation"),
+            "deduplicated": True,
+        }
 
-    repository.run_transaction(write)
+    # 2. Generate Llama explanation (consent-gated, deterministic fallback on failure) and update session.
+    use_llama = has_active_consent(repository, subject_id, "ai_explanation")
+    explanation = await run_in_threadpool(
+        generate_explanation, result, settings, allow_external=use_llama
+    )
+    update_record_explanation(repository, subject_id, analysis_id, explanation)
+
+    # 3. Generate PDF report, store privately, and update report reference on the same session.
+    report_meta = await run_in_threadpool(
+        generate_and_store_report,
+        repository,
+        subject_id,
+        analysis_id,
+        settings,
+        live_result=result,
+    )
+    session_status = (
+        "completed"
+        if report_meta.get("report_status") == "ready"
+        else "completed_without_report"
+    )
     audit_access(
         repository,
         current_user,
@@ -207,8 +289,26 @@ async def save_prediction(
         "eeg_analysis",
         subject_id=subject_id,
         resource_id=analysis_id,
+        details={
+            "report_id": report_meta.get("report_id"),
+            "report_status": report_meta.get("report_status"),
+            "provider": explanation.get("provider"),
+        },
     )
-    return {**result, "analysis_id": analysis_id, "created_at": now.isoformat()}
+    return {
+        **result,
+        "analysis_id": analysis_id,
+        "report_id": report_meta.get("report_id"),
+        "report_status": report_meta.get("report_status"),
+        "report_storage_ref": report_meta.get("report_storage_ref"),
+        "report_size": report_meta.get("report_size"),
+        "report_error": report_meta.get("report_error"),
+        "session_status": session_status,
+        "created_at": initial_record["created_at"].isoformat()
+        if hasattr(initial_record.get("created_at"), "isoformat")
+        else initial_record.get("created_at"),
+        "explanation": explanation,
+    }
 
 
 @saved_router.get("/{subject_id}/eeg-analyses")
@@ -217,8 +317,110 @@ def list_predictions(
 ) -> dict:
     subject = get_subject_for_user(repository, current_user, subject_id, write=True)
     require_participant_owner(current_user, subject)
-    records = repository.list(
-        path("subjects", subject_id, "eegAnalyses"), order_by=("created_at", "desc"), limit=30
-    )
+    items = list_records(repository, subject_id)
     audit_access(repository, current_user, "eeg_analyses_read", "eeg_analysis", subject_id=subject_id)
-    return {"items": [{"id": r.id, "createdAt": r.created_at, "result": r.result} for r in records]}
+    return items
+
+
+@saved_router.get("/{subject_id}/eeg-analyses/{analysis_id}")
+def read_prediction(
+    subject_id: UUID,
+    analysis_id: str,
+    request: Request,
+    current_user: CurrentUser,
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    subject = get_subject_for_user(repository, current_user, subject_id, write=True)
+    require_participant_owner(current_user, subject)
+    settings: Settings = request.app.state.settings
+    record = get_record(repository, subject_id, analysis_id, settings)
+    audit_access(
+        repository,
+        current_user,
+        "eeg_analysis_read",
+        "eeg_analysis",
+        subject_id=subject_id,
+        resource_id=analysis_id,
+    )
+    return record
+
+
+@saved_router.delete("/{subject_id}/eeg-analyses/{analysis_id}")
+def remove_prediction(
+    subject_id: UUID,
+    analysis_id: str,
+    request: Request,
+    current_user: CurrentUser,
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    subject = get_subject_for_user(repository, current_user, subject_id, write=True)
+    require_participant_owner(current_user, subject)
+    settings: Settings = request.app.state.settings
+    deleted = delete_record(repository, subject_id, analysis_id, settings=settings)
+    audit_access(
+        repository,
+        current_user,
+        "eeg_analysis_deleted",
+        "eeg_analysis",
+        subject_id=subject_id,
+        resource_id=analysis_id,
+        details=deleted,
+    )
+    return deleted
+
+
+@saved_router.post("/{subject_id}/eeg-analyses/{analysis_id}/report")
+def regenerate_prediction_report(
+    subject_id: UUID,
+    analysis_id: str,
+    request: Request,
+    current_user: CurrentUser,
+    repository: Repository = Depends(get_repository),
+) -> dict[str, Any]:
+    subject = get_subject_for_user(repository, current_user, subject_id, write=True)
+    require_participant_owner(current_user, subject)
+    settings: Settings = request.app.state.settings
+    filename, pdf = get_report(repository, subject_id, analysis_id, settings, force_regenerate=True)
+    record = get_record(repository, subject_id, analysis_id, settings)
+    audit_access(
+        repository,
+        current_user,
+        "eeg_report_regenerated",
+        "eeg_report",
+        subject_id=subject_id,
+        resource_id=analysis_id,
+    )
+    return {
+        "analysis_id": analysis_id,
+        "report_id": record.get("report_id"),
+        "report_status": record.get("report_status", "ready"),
+        "filename": filename,
+        "report_size": len(pdf),
+    }
+
+
+@saved_router.get("/{subject_id}/eeg-analyses/{analysis_id}/report.pdf")
+def download_prediction_report(
+    subject_id: UUID,
+    analysis_id: str,
+    request: Request,
+    current_user: CurrentUser,
+    repository: Repository = Depends(get_repository),
+) -> Response:
+    subject = get_subject_for_user(repository, current_user, subject_id, write=True)
+    require_participant_owner(current_user, subject)
+    settings: Settings = request.app.state.settings
+    filename, pdf = get_report(repository, subject_id, analysis_id, settings)
+    audit_access(
+        repository,
+        current_user,
+        "eeg_report_downloaded",
+        "eeg_report",
+        subject_id=subject_id,
+        resource_id=analysis_id,
+    )
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

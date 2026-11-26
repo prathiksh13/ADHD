@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Planning Puzzle (Tower of Hanoi): plan moves to transfer a stack of discs, with practice and scored puzzles.",
 };
 
+export const instant = false;
+
 export default function PlanningPuzzlePage() {
   return <PlanningPuzzleActivity />;
 }

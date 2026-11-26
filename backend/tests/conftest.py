@@ -22,6 +22,10 @@ from app.repositories.firestore import FirestoreRepository, InMemoryRepository
 EMULATOR_PROJECT_ID = "demo-attune-tests"
 EMULATOR_HOST = os.environ.get("FIRESTORE_EMULATOR_HOST")
 
+# Stale editor/OS backup copies are tracked in this repository. Never collect them
+# as duplicate test suites.
+collect_ignore_glob = ["*-LAPTOP-1T9IQSEB*"]
+
 TEST_TOKENS = {
     "participant-token": {"uid": "participant-test-uid", "name": "Synthetic Participant"},
     "other-participant-token": {"uid": "other-participant-test-uid"},

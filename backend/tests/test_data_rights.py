@@ -71,8 +71,9 @@ def test_export_contains_everything_stored_for_the_owner(test_app, participant_h
         assert [e["trial_index"] for e in session["activities"][0]["events"]] == list(range(24))
     assert sum(len(session["feelingCheckIns"]) for session in bundle["sessions"]) == 1
     assert len(bundle["activitySummaries"]) == 2
-    assert bundle["digitalTwin"]["current"]["current_version"] == 2
-    assert [item["version"] for item in bundle["digitalTwin"]["history"]] == [1, 2]
+    # Digital Twin is no longer calculated; historical collections stay empty.
+    assert bundle["digitalTwin"]["current"] is None
+    assert bundle["digitalTwin"]["history"] == []
     assert len(bundle["reports"]) == 1
     assert bundle["notes"]
     assert any(entry["action"] == "consent_granted" for entry in bundle["accessLog"])
@@ -95,7 +96,13 @@ def test_export_is_audited_and_limited_to_the_owner(test_app, participant_header
     ]
     exports = [entry for entry in log if entry["action"] == "subject_data_exported"]
     assert len(exports) == 1
-    assert exports[0]["details"] == {"session_count": 2, "summary_count": 2, "report_count": 1}
+    assert exports[0]["details"] == {
+        "scope": "all",
+        "session_count": 2,
+        "summary_count": 2,
+        "eeg_analysis_count": 0,
+        "report_count": 1,
+    }
 
 
 def test_access_log_shows_other_accounts_without_exposing_their_identity(test_app, participant_headers):
@@ -178,8 +185,8 @@ def test_erasure_deletes_research_data_but_keeps_subject_consent_history_and_aud
     assert result["withdrawnConsentCount"] == 1
     counts = result["deletedDocumentCounts"]
     assert counts["activitySummaries"] == 2
-    assert counts["digitalTwin"] == 1
-    assert counts["digitalTwinHistory"] == 2
+    assert counts["digitalTwin"] == 0
+    assert counts["digitalTwinHistory"] == 0
     assert counts["reports"] == 1
     assert counts["reportIdempotency"] == 1
     assert counts["sessionIdempotency"] == 2

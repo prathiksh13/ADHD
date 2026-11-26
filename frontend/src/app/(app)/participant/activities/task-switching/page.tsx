@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Task Switching task: sort a coloured shape by colour or by shape, with practice and scored trials.",
 };
 
+export const instant = false;
+
 export default function TaskSwitchingPage() {
   return <TaskSwitchingActivity />;
 }

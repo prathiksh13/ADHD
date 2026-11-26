@@ -30,7 +30,8 @@ def _bandpower(freqs: np.ndarray, psd: np.ndarray, low: float, high: float) -> n
     return np.trapezoid(psd[:, mask], freqs[mask], axis=1)
 
 
-def _relative_bandpower(window: np.ndarray, sfreq: float) -> np.ndarray:
+def _band_power_arrays(window: np.ndarray, sfreq: float) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(relative_power, log10_absolute_power)`` each of shape ``(26, 5)``."""
     nperseg = min(1024, window.shape[1])
     freqs, psd = welch(
         window,
@@ -45,7 +46,13 @@ def _relative_bandpower(window: np.ndarray, sfreq: float) -> np.ndarray:
         axis=1,
     )
     total = np.sum(band_powers, axis=1, keepdims=True)
-    return band_powers / (total + _EPSILON)
+    log_abs = np.log10(np.maximum(band_powers, 1e-30))
+    return band_powers / (total + _EPSILON), log_abs
+
+
+def _relative_bandpower(window: np.ndarray, sfreq: float) -> np.ndarray:
+    relative, _ = _band_power_arrays(window, sfreq)
+    return relative
 
 
 def _region_mean(relative: np.ndarray, channels: tuple[str, ...], band_index: int) -> float:
@@ -53,25 +60,17 @@ def _region_mean(relative: np.ndarray, channels: tuple[str, ...], band_index: in
     return float(np.mean(relative[indices, band_index]))
 
 
-def _bandpass(signal: np.ndarray, sfreq: float, low: float, high: float) -> np.ndarray:
-    nyquist = sfreq / 2.0
-    low = max(low, 0.1)
-    high = min(high, nyquist * 0.99)
-    if low >= high or np.std(signal) < _EPSILON:
-        return signal
-    sos = butter(4, [low, high], btype="bandpass", fs=sfreq, output="sos")
-    return sosfiltfilt(sos, signal)
+def plv_matrices(window: np.ndarray, sfreq: float) -> np.ndarray:
+    """Five symmetric channel-by-channel phase-locking matrices from a measured time window."""
+    matrices = []
+    for lo, hi in BANDS.values():
+        sos = butter(4, (lo, hi), fs=sfreq, btype="bandpass", output="sos")
+        phase = np.exp(1j * np.angle(hilbert(sosfiltfilt(sos, window), axis=-1)))
+        matrices.append(np.clip(np.abs(phase @ phase.conj().T) / window.shape[1], 0, 1))
+    return np.stack(matrices)
 
 
-def _plv(left: np.ndarray, right: np.ndarray, sfreq: float, low: float, high: float) -> float:
-    if np.std(left) < _EPSILON or np.std(right) < _EPSILON:
-        return 0.0
-    phase_left = np.angle(hilbert(_bandpass(left, sfreq, low, high)))
-    phase_right = np.angle(hilbert(_bandpass(right, sfreq, low, high)))
-    return float(np.abs(np.mean(np.exp(1j * (phase_left - phase_right)))))
-
-
-def compute_window_features(window: np.ndarray, sfreq: float) -> dict[str, float]:
+def compute_window_features(window: np.ndarray, sfreq: float, matrices=None) -> dict[str, float]:
     """Compute named features for one accepted window."""
     relative = _relative_bandpower(window, sfreq)
     global_relative = np.mean(relative, axis=0)
@@ -89,15 +88,10 @@ def compute_window_features(window: np.ndarray, sfreq: float) -> dict[str, float
     features["theta_beta_ratio"] = theta / (beta + _EPSILON)
     features["theta_alpha_ratio"] = theta / (alpha + _EPSILON)
 
+    if matrices is None:
+        matrices = plv_matrices(window, sfreq)
     for (left_name, right_name), band, feature_name in CONNECTIVITY_PAIRS:
-        low, high = BANDS[band]
-        features[feature_name] = _plv(
-            window[_CHANNEL_INDEX[left_name]],
-            window[_CHANNEL_INDEX[right_name]],
-            sfreq,
-            low,
-            high,
-        )
+        features[feature_name] = float(matrices[BAND_ORDER.index(band), _CHANNEL_INDEX[left_name], _CHANNEL_INDEX[right_name]])
 
     return features
 
@@ -144,13 +138,23 @@ def extract_recording_features(windows: tuple[np.ndarray, ...], sfreq: float) ->
             code="no_valid_windows",
         )
 
-    per_window = [compute_window_features(window, sfreq) for window in windows]
     weights = _reliability_weights(windows)
     weight_total = float(np.sum(weights))
     if weight_total <= _EPSILON:
         weights = np.ones(len(windows), dtype=np.float64)
         weight_total = float(len(windows))
 
+    matrices = np.zeros((len(BAND_ORDER), len(EXPECTED_CHANNELS), len(EXPECTED_CHANNELS)))
+    per_window = []
+    window_log_bp = []
+    window_plv = []
+    for window, weight in zip(windows, weights, strict=True):
+        plv = plv_matrices(window, sfreq)
+        _, log_bp = _band_power_arrays(window, sfreq)
+        matrices += weight * plv
+        window_plv.append(plv)
+        window_log_bp.append(log_bp)
+        per_window.append(compute_window_features(window, sfreq, plv))
     named: dict[str, float] = {}
     for name in FEATURE_NAMES:
         if name in PLV_FEATURES:
@@ -164,6 +168,9 @@ def extract_recording_features(windows: tuple[np.ndarray, ...], sfreq: float) ->
     named["ec_eo_frontal_alpha_reactivity"] = 0.0
 
     feature = RecordingFeatures(named, float(np.mean(weights)))
+    feature.connectivity = matrices / weight_total
+    feature.window_log_band_power = np.stack(window_log_bp, axis=0)
+    feature.window_connectivity = np.stack(window_plv, axis=0)
     if not np.all(np.isfinite(feature.values)):
         raise EegValidationError(
             "Feature extraction produced non-finite values; the recording cannot be scored.",

@@ -1,31 +1,36 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono, Manrope } from "next/font/google";
 import { FirebaseAuthProvider } from "@/features/auth/firebase-auth-provider";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const manrope = Manrope({
+  variable: "--font-manrope",
+  subsets: ["latin"],
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
   title: {
-    default: "Attune — ADHD EEG research workspace",
+    default: "Attune — ADHD EEG & Cognitive Research Workspace",
     template: "%s · Attune",
   },
   description:
-    "Attune is a research prototype for exploring EEG sessions, cognitive activities, and digital twin profiles in ADHD research. Not a diagnostic or treatment device.",
+    "Attune is a research platform for resting-state EEG signal analysis, cognitive assessments, and longitudinal progress tracking. Not a diagnostic or treatment device.",
   applicationName: "Attune",
   category: "research",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0b1c2c",
+  themeColor: "#2563EB",
 };
 
 export default function RootLayout({
@@ -36,7 +41,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full`}
+      className={`${inter.variable} ${manrope.variable} ${jetbrainsMono.variable} h-full`}
       data-scroll-behavior="smooth"
     >
       <body className="min-h-full">

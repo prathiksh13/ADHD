@@ -1,5 +1,6 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { setRunLogScope } from "@/features/activities/run-log";
 import { Alert } from "@/components/ui/alert";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { useFirebaseAuth } from "@/features/auth/firebase-auth-provider";
@@ -10,6 +11,11 @@ import { getFrontendConfig } from "@/lib/config/frontend-config";
 
 export function FirebaseParticipantGate({ children }: { children: ReactNode }) {
   const auth = useFirebaseAuth(), config = getFrontendConfig();
+  const ownerId = auth.user?.uid;
+  useEffect(() => {
+    setRunLogScope(ownerId ?? "signed-out");
+    return () => setRunLogScope("signed-out");
+  }, [ownerId]);
   const [actionError, setActionError] = useState<string | null>(null);
   if (auth.status === "loading" || auth.status === "loading-account") return <p role="status">Loading your account…</p>;
   if (auth.status === "unavailable") return <Alert tone="danger" title="Account connection unavailable">{auth.error?.message ?? "Check the Firebase configuration."}</Alert>;

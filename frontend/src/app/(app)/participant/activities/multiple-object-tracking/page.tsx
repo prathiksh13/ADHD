@@ -7,6 +7,8 @@ export const metadata: Metadata = {
     "Interactive Multiple Object Tracking task: follow a few marked circles as they move among identical ones.",
 };
 
+export const instant = false;
+
 export default function ObjectTrackingPage() {
   return <ObjectTrackingActivity />;
 }

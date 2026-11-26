@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from app.attention_schemas import AttentionTelemetry
 from app.repositories.firestore import path
-from tests.test_go_no_go import _session, _events, GO_NO_GO_SCORED_STIMULI
+from tests.test_go_no_go import GO_NO_GO_SCORED_STIMULI, _events, _session
 from tests.test_sessions_and_analytics import _create_subject
 
 

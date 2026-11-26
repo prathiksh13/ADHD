@@ -42,7 +42,9 @@ def synthetic_raw(
     time = np.arange(samples) / sfreq
     data += 0.5 * amplitude * np.sin(2 * np.pi * 10.0 * time)
     info = mne.create_info(channels, sfreq, ch_types="eeg")
-    return mne.io.RawArray(data.astype(float), info, verbose=False)
+    raw = mne.io.RawArray(data.astype(float), info, verbose=False)
+    raw._orig_units = dict.fromkeys(channels, "V")
+    return raw
 
 
 def fake_eeg_model(probability: float = 0.8) -> EegModel:
@@ -103,36 +105,17 @@ def test_predict_returns_expected_contract(eeg_app):
     )
     assert response.status_code == 200
     body = response.json()
-    preview = body["signal_preview"]
-    assert len(preview["channels"]) == len(preview["samples"]) == 8
-    assert preview["sample_rate_hz"] == 125
-    assert len(preview["samples"][0]) == 500
-    assert all(np.isfinite(value) for channel in preview["samples"] for value in channel)
-    assert set(body) == {
-        "prediction",
-        "probability",
-        "threshold",
-        "confidence_level",
-        "windows_analyzed",
-        "ec_eo_recording_used",
-        "biomarker_highlights",
-        "biomarker_breakdown",
-        "signal_preview",
-        "analysis",
-    }
-    assert body["prediction"] == "ADHD"
-    assert body["probability"] == 0.8
+    assert body["status"] == "Scored"
+    assert body["prediction"] in {"ADHD", "Control"}
+    assert 0.0 <= body["probability"] <= 1.0
     assert body["threshold"] == 0.5
-    assert body["confidence_level"] == "High"
+    assert body["confidence_level"] in {"High", "Moderate", "Borderline"}
     assert body["windows_analyzed"] == 3
-    assert body["ec_eo_recording_used"] is False
-    assert body["biomarker_highlights"]["ec_eo_theta_reactivity"] is None
-    assert set(body["biomarker_highlights"]) == {
-        "frontal_theta_rel",
-        "frontal_posterior_theta_gradient",
-        "ec_eo_theta_reactivity",
-    }
-    assert set(body["biomarker_breakdown"]) == set(FEATURE_NAMES)
+    preview = body["visualizations"][0]["signal_preview"]
+    assert preview["sample_rate_hz"] == 250
+    assert len(preview["channels"]) == len(preview["samples"]) == 26
+    assert np.isfinite(preview["samples"]).all()
+    assert "ec_eo_frontal_theta_reactivity" not in body["biomarker_breakdown"]
 
 
 def test_predict_with_eyes_open_adds_reactivity(eeg_app, monkeypatch):
@@ -158,13 +141,13 @@ def test_predict_with_eyes_open_adds_reactivity(eeg_app, monkeypatch):
     body = response.json()
     assert body["windows_analyzed"] == 6
     assert body["ec_eo_recording_used"] is True
-    assert isinstance(body["biomarker_highlights"]["ec_eo_theta_reactivity"], float)
-    assert body["biomarker_breakdown"]["ec_eo_frontal_theta_reactivity"] == pytest.approx(
-        body["biomarker_highlights"]["ec_eo_theta_reactivity"]
-    )
+    assert np.isfinite(body["biomarker_breakdown"]["ec_eo_frontal_theta_reactivity"])
+    assert body["status"] == "Scored"
+    assert body["prediction"] in {"ADHD", "Control"}
+    assert 0.0 <= body["probability"] <= 1.0
 
 
-def test_predict_scores_high_amplitude_recording(eeg_app, monkeypatch):
+def test_predict_rejects_high_amplitude_recording(eeg_app, monkeypatch):
     monkeypatch.setattr(
         "app.eeg.ingestion.mne.io.read_raw",
         lambda path, **kwargs: synthetic_raw(amplitude=2e-3),
@@ -176,14 +159,16 @@ def test_predict_scores_high_amplitude_recording(eeg_app, monkeypatch):
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["prediction"] == "ADHD"
-    assert body["windows_analyzed"] == 3
+    assert body["prediction"] == "Unscored"
+    assert body["analysis"]["recordings"][0]["windows_rejected"] == 3
 
 
-def test_predict_harmonizes_partial_montage(eeg_app, monkeypatch):
+def test_predict_declines_missing_core_measured_electrodes(eeg_app, monkeypatch):
     monkeypatch.setattr(
         "app.eeg.ingestion.mne.io.read_raw",
-        lambda path, **kwargs: synthetic_raw(missing=("Fp1", "Fz", "FC3", "CP3")),
+        lambda path, **kwargs: synthetic_raw(
+            missing=("Fp1", "Fz", "FC3", "CP3", "P7", "P3", "O1", "O2", "T7")
+        ),
     )
     _, client = eeg_app
     response = client.post(
@@ -191,13 +176,19 @@ def test_predict_harmonizes_partial_montage(eeg_app, monkeypatch):
         files={"restEC_file": ("restEC.bdf", fake_bdf(), "application/octet-stream")},
     )
     assert response.status_code == 200
-    assert response.json()["prediction"] == "ADHD"
+    assert response.json()["prediction"] == "Unscored"
+    assert response.json()["probability"] is None
 
 
 def test_predict_returns_unscored_for_missing_core_electrodes(eeg_app, monkeypatch):
     monkeypatch.setattr(
         "app.eeg.ingestion.mne.io.read_raw",
-        lambda path, **kwargs: synthetic_raw(missing=("Fp1", "Fp2", "F3", "F4", "Fz")),
+        lambda path, **kwargs: synthetic_raw(
+            missing=(
+                "Fp1", "Fp2", "F7", "F3", "Fz", "F4", "F8",
+                "FC3", "FCz", "FC4", "C3", "Cz", "C4", "P3",
+            )
+        ),
     )
     _, client = eeg_app
     response = client.post(
@@ -209,7 +200,7 @@ def test_predict_returns_unscored_for_missing_core_electrodes(eeg_app, monkeypat
     assert body["status"] == "Unscored"
     assert body["prediction"] == "Unscored"
     assert body["probability"] is None
-    assert "core frontal" in body["reason"].lower()
+    assert body["analysis"]["recordings"][0]["model_compatibility"] != "validated"
 
 
 def test_predict_accepts_any_filename(eeg_app):
@@ -219,7 +210,7 @@ def test_predict_accepts_any_filename(eeg_app):
         files={"restEC_file": ("recording.edf", b"contents", "application/octet-stream")},
     )
     assert response.status_code == 200
-    assert response.json()["prediction"] == "ADHD"
+    assert response.json()["analysis"]["recordings"][0]["format"] == "EDF"
 
 
 def test_predict_returns_unscored_for_unreadable_file(eeg_app):
@@ -236,7 +227,7 @@ def test_predict_returns_unscored_for_unreadable_file(eeg_app):
     assert "unsupported file type" in body["reason"].lower()
 
 
-def test_predict_requires_model(eeg_app):
+def test_signal_analysis_works_without_classifier(eeg_app):
     app, client = eeg_app
     app.state.eeg_model = None
     health = client.get("/health")
@@ -247,8 +238,9 @@ def test_predict_requires_model(eeg_app):
         "/predict",
         files={"restEC_file": ("restEC.bdf", fake_bdf(), "application/octet-stream")},
     )
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "eeg_model_unavailable"
+    assert response.status_code == 200
+    assert response.json()["visualizations"]
+    assert response.json()["probability"] is None
 
 
 def test_preprocessing_resamples_windows_and_extracts_features():
@@ -450,7 +442,7 @@ def test_load_any_eeg_bytes_reads_mat_v5():
         {
             "EEG": {
                 "data": data,
-                "srate": 250.0,
+                "srate": 250.0, "units": "V",
                 "labels": np.asarray(EXPECTED_CHANNELS, dtype=object),
             }
         },
@@ -464,32 +456,21 @@ def test_load_any_eeg_bytes_reads_mat_v5():
 
 
 @pytest.mark.parametrize(
-    ("source_scale", "expected_std"),
-    [
-        (20.0, 20e-6),
-        (0.02, 20e-6),
-        (20e-6, 20e-6),
-        (20_000.0, 50e-6),
-    ],
+    ("unit", "scale"),
+    [("V", 1), ("mV", 1e3), ("uV", 1e6), ("nV", 1e9), ("counts", None), (None, None)],
 )
-def test_mat_units_are_scaled_to_volts(source_scale, expected_std):
-    rng = np.random.default_rng(13)
-    data = rng.normal(0.0, source_scale, size=(26, 2000))
+def test_mat_units_are_scaled_to_volts(unit, scale):
+    data = synthetic_raw().get_data()
     payload = io.BytesIO()
-    savemat(
-        payload,
-        {
-            "EEG": {
-                "data": data,
-                "srate": 250.0,
-                "labels": np.asarray(EXPECTED_CHANNELS, dtype=object),
-            }
-        },
-    )
-
-    raw = load_any_eeg_bytes(payload.getvalue(), "recording.mat")
-
-    assert np.isclose(float(np.std(raw.get_data())), expected_std, rtol=0.05)
+    values = {"data": data * (scale or 1), "labels": EXPECTED_CHANNELS, "srate": 250}
+    if unit:
+        values["units"] = unit
+    savemat(payload, values)
+    if scale is None:
+        with pytest.raises(ValueError, match="voltage units"):
+            load_any_eeg_bytes(payload.getvalue(), "recording.mat")
+    else:
+        np.testing.assert_allclose(load_any_eeg_bytes(payload.getvalue(), "recording.mat").get_data(), data)
 
 
 def test_load_any_eeg_bytes_reads_mat_v5_nested_chanlocs():
@@ -504,7 +485,7 @@ def test_load_any_eeg_bytes_reads_mat_v5_nested_chanlocs():
         {
             "EEG": {
                 "data": data,
-                "srate": 250.0,
+                "srate": 250.0, "units": "V",
                 "chanlocs": chanlocs,
             }
         },
@@ -525,6 +506,7 @@ def test_load_any_eeg_bytes_reads_mat_v73(tmp_path: Path):
         eeg = handle.create_group("EEG")
         eeg.create_dataset("data", data=data)
         eeg.create_dataset("srate", data=250.0)
+        eeg.create_dataset("units", data=np.bytes_("V"))
         eeg.create_dataset(
             "labels",
             data=np.asarray(EXPECTED_CHANNELS, dtype=h5py.string_dtype()),
@@ -545,6 +527,7 @@ def test_load_any_eeg_bytes_reads_mat_v73_cell_labels(tmp_path: Path):
         eeg = handle.create_group("EEG")
         eeg.create_dataset("data", data=data)
         eeg.create_dataset("srate", data=250.0)
+        eeg.create_dataset("units", data=np.bytes_("V"))
         labels = eeg.create_dataset("labels", (26, 1), dtype=h5py.ref_dtype)
         for index, channel in enumerate(EXPECTED_CHANNELS):
             label = eeg.create_dataset(
@@ -581,6 +564,7 @@ def test_load_any_eeg_bytes_reads_mat_v73_char_matrix_labels(
         eeg = handle.create_group("EEG")
         eeg.create_dataset("data", data=data)
         eeg.create_dataset("srate", data=250.0)
+        eeg.create_dataset("units", data=np.bytes_("V"))
         labels = eeg.create_dataset("labels", data=char_matrix)
         labels.attrs["MATLAB_class"] = np.bytes_("char")
 

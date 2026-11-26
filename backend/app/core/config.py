@@ -23,16 +23,28 @@ class Settings(BaseSettings):
     firestore_database_id: str = "(default)"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     log_level: str = "INFO"
-    # EEG inference. The model bundle is loaded once during application startup.
+    # Restored EEG model and transient-upload contract.
     eeg_model_dir: Path = BACKEND_ROOT.parent / "models"
     eeg_model_bundle_path: Path | None = None
     eeg_threshold: float = 0.5
-    eeg_max_upload_bytes: int = 52_428_800  # 50 MiB per uploaded recording
+    eeg_max_upload_bytes: int = 52_428_800
     eeg_encryption_key: str | None = None
     eeg_target_sfreq: float = 250.0
     eeg_window_seconds: float = 4.0
     eeg_window_overlap: float = 0.5
     eeg_reject_amplitude_uv: float = 350.0
+    # Optional OpenAI-compatible Llama endpoint used only for plain-language EEG
+    # explanations. Raw EEG, recordings and identifiers are never sent. When the
+    # endpoint is unset or fails, a deterministic explanation is stored instead.
+    llama_enabled: bool = True
+    llama_api_url: str | None = None
+    llama_api_key: str | None = None
+    llama_model: str = "llama-3.3-70b-versatile"
+    llama_timeout_seconds: float = 30.0
+    # Optional private Firebase Cloud Storage bucket for generated PDF reports.
+    firebase_storage_bucket: str | None = None
+    # Generated EEG report PDFs stored in Firestore must stay under the 1 MiB document limit.
+    eeg_report_max_bytes: int = 900_000
     # Hardening (see app/core/hardening.py). A limit of 0 disables that limiter.
     max_request_bytes: int = 262_144
     rate_limit_per_minute: int = 240  # per authenticated caller

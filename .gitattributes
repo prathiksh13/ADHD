@@ -1,21 +1,41 @@
-# Store text as LF in the repository and check it out as LF on every platform, so Windows
-# and macOS/Linux contributors do not produce whole-file line-ending diffs.
-* text=auto eol=lf
+# Normalize line endings across Windows PowerShell, Git Bash, and Linux CI.
+* text=auto
 
-# Windows-only scripts keep CRLF.
+# Source code and config templates use LF.
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.css text eol=lf
+*.sh text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+.env.example text eol=lf
+
+# Windows scripts use CRLF.
+*.ps1 text eol=crlf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
-# Binary files: never convert or diff as text.
+# Binary model weights, EEG files, and images.
+*.pt binary
+*.pth binary
+*.pkl binary
+*.joblib binary
+*.edf binary
+*.bdf binary
+*.gdf binary
+*.fif binary
+*.mat binary
 *.png binary
 *.jpg binary
 *.jpeg binary
-*.gif binary
-*.ico binary
 *.pdf binary
-*.woff binary
-*.woff2 binary
-*.pth binary
-*.pt binary
-*.onnx binary
-*.zip binary
+*.ico binary

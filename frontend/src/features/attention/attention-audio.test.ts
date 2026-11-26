@@ -21,6 +21,7 @@ it("unlocks a soft two-tone cue and immediately stops both scheduled voices", as
   const chime = new AttentionChime();
   await chime.play(); expect(voices).toHaveLength(0);
   await chime.prime(); expect(context.resume).toHaveBeenCalledOnce(); expect(chime.ready).toBe(true);
+  chime.setOptions({ volume: 0.25, preset: "chime" });
   await chime.play();
   expect(voices[0].frequency.setValueAtTime).toHaveBeenCalledWith(440, 10);
   expect(voices[1].frequency.setValueAtTime).toHaveBeenCalledWith(554, 10.23);

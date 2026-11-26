@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  useEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -18,10 +19,11 @@ import {
   type FormEvent,
   type RefObject,
 } from "react";
+import { EegAnalysisPlots, readEegVisualizations, type EegVisualization } from "./eeg-analysis-plots";
 import { EegSignalPlot, readSignalPreview, type SignalPreview } from "@/features/eeg/eeg-signal-plot";
 import { recordEegRun, useEegRuns } from "@/features/activities/run-log";
 import { useFirebaseAuth } from "@/features/auth/firebase-auth-provider";
-import { useOptionalBackendSync } from "@/features/backend/backend-sync-provider";
+import { useEegBackend } from "@/features/eeg/use-eeg-backend";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -35,7 +37,15 @@ import {
 } from "@/components/ui/card";
 import { FieldError, Label } from "@/components/ui/input";
 import { getFrontendConfig } from "@/lib/config/frontend-config";
+import { createBackendClient } from "@/lib/backend/client";
 import { clamp, formatPercent } from "@/lib/utils";
+
+import { HarmonizationReport, readRecordingReports, type RecordingReport } from "./harmonization-report";
+import {
+  MatMetadataDialog,
+  type MatInspectResponse,
+  type MatMetadataOverride,
+} from "./mat-metadata-dialog";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_FILE_LABEL = "50 MB";
@@ -159,25 +169,58 @@ const BIOMARKER_GROUPS: BiomarkerGroup[] = [
 
 const BIOMARKER_DEFINITIONS = BIOMARKER_GROUPS.flatMap((group) => group.features);
 
+export interface EegExplanationPayload {
+  simple?: string;
+  what_eeg_showed?: string;
+  understanding_prediction?: string;
+  technical?: string;
+  key_findings?: string[];
+  limitations?: string[];
+  provider?: string;
+  provider_detail?: string;
+  model?: string;
+  disclaimer?: string;
+}
+
 interface ScoredPrediction {
   signalPreview: SignalPreview | null;
   analysisId: string | null;
+  reportId: string | null;
+  reportStatus: string | null;
+  reportError: string | null;
+  sessionStatus: string | null;
   analysis: Record<string, unknown> | null;
+  visualizations: EegVisualization[];
   prediction: "ADHD" | "Control";
   probability: number;
   threshold: number;
   confidenceLevel: string;
+  inferenceMode: string;
   windowsAnalyzed: number;
   ecEoUsed: boolean;
   frontalThetaRel: number;
   thetaGradient: number;
   ecEoThetaReactivity: number | null;
   biomarkers: Record<string, number>;
+  explanation?: EegExplanationPayload | null;
 }
 
 type AnalysisResult =
   | { status: "scored"; prediction: ScoredPrediction }
-  | { status: "unscored"; reason: string; analysisId?: string };
+  | {
+      status: "unscored";
+      reason: string;
+      analysisId?: string;
+      reportId?: string | null;
+      reportStatus?: string | null;
+      reportError?: string | null;
+      sessionStatus?: string | null;
+      windowsAnalyzed?: number;
+      reports?: RecordingReport[];
+      plots?: EegVisualization[];
+      biomarkers?: Record<string, number>;
+      explanation?: EegExplanationPayload | null;
+    };
 
 class EegRequestError extends Error {
   readonly requestId?: string;
@@ -208,7 +251,7 @@ function errorMessage(status: number, code?: string): string {
     case "missing_eeg_channels":
     case "ambiguous_eeg_channels":
     case "unexpected_channel_count":
-      return "The recording does not contain the required 26 EEG channels.";
+      return "The recording cannot be mapped to the model montage with sufficient measured channel coverage.";
     case "recording_too_short":
     case "all_windows_rejected":
     case "no_valid_windows":
@@ -237,7 +280,24 @@ export function readPrediction(payload: unknown): AnalysisResult | null {
   if (data.status === "Unscored" || data.prediction === "Unscored") {
     return {
       status: "unscored",
+      reports: readRecordingReports(data.analysis),
+      plots: readEegVisualizations(data.visualizations),
+      biomarkers: Object.fromEntries(Object.entries(data.biomarker_breakdown ?? {}).filter(
+        (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])
+      )),
       analysisId: typeof data.analysis_id === "string" ? data.analysis_id : undefined,
+      reportId: typeof data.report_id === "string" ? data.report_id : null,
+      reportStatus: typeof data.report_status === "string" ? data.report_status : null,
+      reportError: typeof data.report_error === "string" ? data.report_error : null,
+      sessionStatus: typeof data.session_status === "string" ? data.session_status : null,
+      windowsAnalyzed:
+        typeof data.windows_analyzed === "number" && Number.isFinite(data.windows_analyzed)
+          ? data.windows_analyzed
+          : undefined,
+      explanation:
+        typeof data.explanation === "object" && data.explanation !== null
+          ? (data.explanation as EegExplanationPayload)
+          : null,
       reason:
         typeof data.reason === "string" && data.reason.trim()
           ? data.reason
@@ -276,6 +336,9 @@ export function readPrediction(payload: unknown): AnalysisResult | null {
   }
 
   for (const definition of BIOMARKER_DEFINITIONS) {
+    if (definition.requiresEyesOpen && !data.ec_eo_recording_used) {
+      continue;
+    }
     if (typeof breakdownValues[definition.key] !== "number") {
       return null;
     }
@@ -284,13 +347,28 @@ export function readPrediction(payload: unknown): AnalysisResult | null {
   return {
     status: "scored",
     prediction: {
+      visualizations: readEegVisualizations(data.visualizations),
       signalPreview: readSignalPreview(data.signal_preview),
       analysisId: typeof data.analysis_id === "string" ? data.analysis_id : null,
+      reportId: typeof data.report_id === "string" ? data.report_id : null,
+      reportStatus: typeof data.report_status === "string" ? data.report_status : null,
+      reportError: typeof data.report_error === "string" ? data.report_error : null,
+      sessionStatus: typeof data.session_status === "string" ? data.session_status : null,
       analysis: data.analysis && typeof data.analysis === "object" ? data.analysis as Record<string, unknown> : null,
+      explanation:
+        typeof data.explanation === "object" && data.explanation !== null
+          ? (data.explanation as EegExplanationPayload)
+          : null,
       prediction: data.prediction,
       probability: data.probability,
       threshold: data.threshold,
       confidenceLevel: data.confidence_level,
+      inferenceMode:
+        typeof data.inference_mode === "string"
+          ? data.inference_mode
+          : data.ec_eo_recording_used
+            ? "Combined EC/EO"
+            : "Single condition",
       windowsAnalyzed: data.windows_analyzed,
       ecEoUsed: data.ec_eo_recording_used,
       frontalThetaRel: biomarkers.frontal_theta_rel,
@@ -299,23 +377,58 @@ export function readPrediction(payload: unknown): AnalysisResult | null {
       biomarkers: Object.fromEntries(
         BIOMARKER_DEFINITIONS.map((definition) => [
           definition.key,
-          breakdownValues[definition.key] as number,
+          typeof breakdownValues[definition.key] === "number"
+            ? (breakdownValues[definition.key] as number)
+            : 0,
         ]),
       ),
     },
   };
 }
 
+async function inspectMatFile(
+  baseUrl: string,
+  file: File,
+): Promise<MatInspectResponse | null> {
+  if (!file.name.toLowerCase().endsWith(".mat")) return null;
+  const form = new FormData();
+  form.append("file", file, file.name);
+  try {
+    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/inspect-mat`, {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as MatInspectResponse;
+  } catch {
+    return null;
+  }
+}
+
 async function requestPrediction(
   baseUrl: string,
-  ecFile: File,
+  ecFile: File | null,
   eoFile: File | null,
-  saved?: { subjectId: string; token: string },
+  saved?: { subjectId: string; token: string; clientRequestId?: string },
+  ecMetadata?: MatMetadataOverride | null,
+  eoMetadata?: MatMetadataOverride | null,
 ): Promise<AnalysisResult> {
   const form = new FormData();
-  form.append("restEC_file", ecFile, ecFile.name);
+  if (saved?.clientRequestId) {
+    form.append("client_request_id", saved.clientRequestId);
+  }
+  if (ecFile) {
+    form.append("restEC_file", ecFile, ecFile.name);
+    if (ecMetadata?.confirmed) {
+      form.append("ec_metadata", JSON.stringify(ecMetadata));
+    }
+  }
   if (eoFile) {
     form.append("restEO_file", eoFile, eoFile.name);
+    if (eoMetadata?.confirmed) {
+      form.append("eo_metadata", JSON.stringify(eoMetadata));
+    }
   }
 
   let response: Response;
@@ -402,7 +515,7 @@ function PredictionResult({ result }: { result: ScoredPrediction }) {
     <Card>
       <CardHeader>
         <CardTitle>Prediction result</CardTitle>
-        <CardDescription>Model output from the uploaded recording.</CardDescription>
+        <CardDescription>Unvalidated research output from the uploaded recording; not a diagnostic probability.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="rounded-xl border border-line bg-slate-50/70 p-5">
@@ -419,13 +532,23 @@ function PredictionResult({ result }: { result: ScoredPrediction }) {
               <Badge tone={isAdhd ? "warning" : "success"} dot>
                 {isAdhd ? "ADHD pattern" : "Control pattern"}
               </Badge>
-              <Badge tone="outline">{result.confidenceLevel} confidence</Badge>
+              <Badge tone="outline">
+                {result.confidenceLevel === "Borderline"
+                  ? "Borderline score"
+                  : `${result.confidenceLevel} decision margin`}
+              </Badge>
+              <Badge tone="brand">{result.inferenceMode}</Badge>
+              {result.analysis?.artifact_version ? (
+                <Badge tone="outline">
+                  Model {String(result.analysis.artifact_version)}
+                </Badge>
+              ) : null}
             </div>
           </div>
 
           <div className="mt-5 space-y-2">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-sm text-ink-muted">ADHD probability</span>
+              <span className="text-sm text-ink-muted">Model score (ADHD class)</span>
               <span className="font-mono text-2xl font-semibold text-ink">
                 {formatPercent(result.probability, {
                   digits: 1,
@@ -450,7 +573,9 @@ function PredictionResult({ result }: { result: ScoredPrediction }) {
             </div>
             <p className="text-xs leading-5 text-ink-subtle">
               Decision threshold:{" "}
-              {formatPercent(result.threshold, { digits: 0, fromRatio: true })}
+              {formatPercent(result.threshold, { digits: 0, fromRatio: true })} ·{" "}
+              Control score:{" "}
+              {formatPercent(1 - result.probability, { digits: 1, fromRatio: true })}
             </p>
           </div>
         </div>
@@ -548,32 +673,164 @@ function PredictionResult({ result }: { result: ScoredPrediction }) {
   );
 }
 
-function UnscoredResult({ reason }: { reason: string }) {
+function UnscoredResult({ result }: { result: Extract<AnalysisResult, { status: "unscored" }> }) {
+  const windowsAnalyzed = result.windowsAnalyzed ?? 0;
+  const frontalTheta = result.biomarkers?.frontal_theta_rel;
+  const thetaGradient = result.biomarkers?.frontal_posterior_theta_gradient;
+  const thetaBetaRatio = result.biomarkers?.theta_beta_ratio;
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Recording not scored</CardTitle>
-        <CardDescription>
-          The analysis service received the recordings but could not use them as EEG data.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <Alert tone="warning" title="Unscored">
-          {reason}
-        </Alert>
-        <div className="rounded-lg border border-line p-3">
-          <p className="text-sm font-medium text-ink">What can be scored</p>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5 text-ink-subtle">
-            <li>BDF, EDF, FIF, or EEGLAB SET recordings.</li>
-            <li>MAT files (v5 through v7.3) containing EEG data and channel labels.</li>
-            <li>
-              At least the core frontal and posterior 10-20 electrodes; missing
-              FC/CP/Oz channels are interpolated when possible.
-            </li>
-          </ul>
-        </div>
-      </CardContent>
-    </Card>
+    <div className="space-y-4">
+      {/* 1. Prediction / Status card */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Prediction result</CardTitle>
+            <Badge tone="warning" dot>
+              Classification withheld (Unscored)
+            </Badge>
+          </div>
+          <CardDescription>
+            Descriptive EEG signal analysis only; no ADHD prediction or clinical probability was produced.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Alert tone="warning" title="Model estimate: Unscored">
+            {result.reason}
+          </Alert>
+          <dl className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-line p-3">
+              <dt className="text-xs text-ink-subtle">Windows analyzed</dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-ink">
+                {windowsAnalyzed}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-line p-3">
+              <dt className="text-xs text-ink-subtle">Frontal theta power</dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-ink">
+                {frontalTheta !== undefined
+                  ? formatPercent(frontalTheta, { digits: 1, fromRatio: true })
+                  : "—"}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-line p-3">
+              <dt className="text-xs text-ink-subtle">
+                {thetaGradient !== undefined ? "Frontal-posterior gradient" : "Theta/Beta ratio"}
+              </dt>
+              <dd className="mt-1 font-mono text-lg font-semibold text-ink">
+                {thetaGradient !== undefined
+                  ? thetaGradient.toFixed(3)
+                  : thetaBetaRatio !== undefined
+                    ? thetaBetaRatio.toFixed(2)
+                    : "—"}
+              </dd>
+            </div>
+          </dl>
+          <p className="text-xs text-ink-subtle">
+            Research-use disclaimer: Derived EEG measurements are not a medical diagnosis.
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* 2. Simple explanation & 3. Key EEG findings */}
+      {result.explanation ? (
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle>EEG explanation &amp; key findings</CardTitle>
+              <Badge tone="outline">
+                {result.explanation.provider === "llama"
+                  ? `Llama · ${result.explanation.model ?? "LLM"}`
+                  : "Deterministic fallback"}
+              </Badge>
+            </div>
+            <CardDescription>
+              {result.explanation.disclaimer ??
+                "Plain-language summary of what the EEG analysis found."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {result.explanation.simple ? (
+              <p className="leading-6 text-ink">{result.explanation.simple}</p>
+            ) : null}
+            {result.explanation.key_findings?.length ? (
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                  Key EEG findings
+                </p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-5 text-ink-muted">
+                  {result.explanation.key_findings.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* 4-7. Frequency bands, topomaps, PSD, PLV connectivity */}
+      {result.plots?.length ? <EegAnalysisPlots values={result.plots} /> : null}
+
+      {/* 8. Biomarker analysis (collapsible) */}
+      {result.biomarkers && Object.keys(result.biomarkers).length > 0 ? (
+        <Card className="p-4">
+          <details>
+            <summary className="cursor-pointer text-sm font-semibold text-ink">
+              Biomarker analysis (24 neurophysiological features)
+            </summary>
+            <div className="mt-3 space-y-3">
+              {BIOMARKER_GROUPS.map((group) => (
+                <dl key={group.title} className="space-y-1 rounded-lg border border-line p-3 text-xs">
+                  <dt className="mb-1.5 font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                    {group.title}
+                  </dt>
+                  {group.features.map((feature) => {
+                    const val = result.biomarkers?.[feature.key];
+                    return val === undefined ? null : (
+                      <div className="flex justify-between gap-2" key={feature.key}>
+                        <dt className="text-ink-muted">{feature.label}</dt>
+                        <dd className="font-mono font-semibold text-ink">
+                          {formatBiomarkerValue(val, feature.format)}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              ))}
+            </div>
+          </details>
+        </Card>
+      ) : null}
+
+      {/* 9. Channel harmonization & signal quality */}
+      {result.reports?.map((report) => (
+        <HarmonizationReport key={report.condition} report={report} />
+      ))}
+
+      {/* 10. Technical preprocessing details (collapsible) */}
+      {result.explanation?.technical || result.explanation?.limitations?.length ? (
+        <Card className="p-4">
+          <details>
+            <summary className="cursor-pointer text-sm font-semibold text-ink">
+              Technical preprocessing &amp; explanation details
+            </summary>
+            <div className="mt-3 space-y-3 text-sm">
+              {result.explanation.technical ? (
+                <p className="leading-6 text-ink-muted">{result.explanation.technical}</p>
+              ) : null}
+              {result.explanation.limitations?.length ? (
+                <ul className="list-disc space-y-1 pl-5 text-xs text-ink-subtle">
+                  {result.explanation.limitations.map((lim) => (
+                    <li key={lim}>{lim}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          </details>
+        </Card>
+      ) : null}
+    </div>
   );
 }
 
@@ -623,7 +880,7 @@ function RecordingPicker({
               <p className="text-xs text-ink-subtle">
                 {file
                   ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-                  : `Any file type, up to ${MAX_FILE_LABEL}`}
+                  : `Recording or ZIP, up to ${MAX_FILE_LABEL}`}
               </p>
             </div>
           </div>
@@ -676,14 +933,40 @@ function RecordingPicker({
 
 export function FirebaseEegUpload() {
   const { user } = useFirebaseAuth();
-  const sync = useOptionalBackendSync();
+  const eegBackend = useEegBackend();
   const previousAnalyses = useEegRuns();
   const search = useSyncExternalStore(() => () => {}, () => window.location.search, () => "");
   const restored = previousAnalyses.find((r) => r.id === new URLSearchParams(search).get("analysis"));
   const [hideRestored, setHideRestored] = useState(false);
-  const [saveAnalysis, setSaveAnalysis] = useState(false);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const [saveToHistory, setSaveToHistory] = useState(true);
+  const [useAiExplanation, setUseAiExplanation] = useState(true);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [processingStage, setProcessingStage] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [retryingPdf, setRetryingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const config = getFrontendConfig();
   const apiBaseUrl = config.valid ? config.apiBaseUrl : null;
+  const [serviceState, setServiceState] = useState<"checking" | "ready" | "unavailable">(apiBaseUrl ? "checking" : "unavailable");
+  const [classificationReady, setClassificationReady] = useState<boolean>(false);
+  const [modelArtifactVersion, setModelArtifactVersion] = useState<string | null>(null);
+  const [healthRetry, setHealthRetry] = useState(0);
+  useEffect(() => {
+    if (!apiBaseUrl) return;
+    const controller = new AbortController();
+    fetch(`${apiBaseUrl}/health`, { signal: controller.signal, cache: "no-store" })
+      .then(async response => {
+        const health = await response.json();
+        if (!controller.signal.aborted) {
+          setServiceState(response.ok && health.signal_analysis_available === true ? "ready" : "unavailable");
+          setClassificationReady(Boolean(health.classification_available));
+          setModelArtifactVersion(typeof health.artifact_version === "string" ? health.artifact_version : null);
+        }
+      })
+      .catch(() => { if (!controller.signal.aborted) setServiceState("unavailable"); });
+    return () => controller.abort();
+  }, [apiBaseUrl, healthRetry]);
   const ecInputRef = useRef<HTMLInputElement>(null);
   const eoInputRef = useRef<HTMLInputElement>(null);
 
@@ -691,6 +974,10 @@ export function FirebaseEegUpload() {
   const [eoFile, setEoFile] = useState<File | null>(null);
   const [ecFileError, setEcFileError] = useState<string>();
   const [eoFileError, setEoFileError] = useState<string>();
+  const [ecMatInspect, setEcMatInspect] = useState<MatInspectResponse | null>(null);
+  const [eoMatInspect, setEoMatInspect] = useState<MatInspectResponse | null>(null);
+  const [ecMatMeta, setEcMatMeta] = useState<MatMetadataOverride | null>(null);
+  const [eoMatMeta, setEoMatMeta] = useState<MatMetadataOverride | null>(null);
   const [consent, setConsent] = useState(false);
   const [consentError, setConsentError] = useState<string>();
   const [formError, setFormError] = useState<string>();
@@ -699,6 +986,13 @@ export function FirebaseEegUpload() {
   const [newResult, setResult] = useState<AnalysisResult | null>(null);
   const result = newResult ?? (!hideRestored ? restored?.result as AnalysisResult | null : null);
 
+  useEffect(() => {
+    if (!newResult) return;
+    const target = resultRef.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }, [newResult]);
+
   function resetResult() {
     setHideRestored(true);
     setResult(null);
@@ -706,8 +1000,26 @@ export function FirebaseEegUpload() {
     setRequestId(undefined);
   }
 
+  function initMatMeta(
+    inspected: MatInspectResponse,
+    condition: "Eyes Closed" | "Eyes Open",
+  ): MatMetadataOverride {
+    return {
+      data_variable: inspected.detected.data_variable ?? inspected.variables[0]?.name ?? "",
+      orientation: "auto",
+      channels: inspected.detected.labels ?? [],
+      sfreq: inspected.detected.sfreq ?? 250,
+      units: (inspected.detected.units as MatMetadataOverride["units"]) || "uV",
+      condition,
+      reference: inspected.detected.reference ?? "",
+      confirmed: false,
+    };
+  }
+
   function selectEcFile(selected: File | null) {
     resetResult();
+    setEcMatInspect(null);
+    setEcMatMeta(null);
     if (!selected) {
       setEcFile(null);
       setEcFileError(undefined);
@@ -716,10 +1028,20 @@ export function FirebaseEegUpload() {
     const error = validateFile(selected);
     setEcFile(error ? null : selected);
     setEcFileError(error);
+    if (!error && apiBaseUrl && selected.name.toLowerCase().endsWith(".mat")) {
+      void inspectMatFile(apiBaseUrl, selected).then((inspected) => {
+        if (inspected && inspected.missing.length > 0 && inspected.variables.length > 0) {
+          setEcMatInspect(inspected);
+          setEcMatMeta(initMatMeta(inspected, "Eyes Closed"));
+        }
+      });
+    }
   }
 
   function selectEoFile(selected: File | null) {
     resetResult();
+    setEoMatInspect(null);
+    setEoMatMeta(null);
     if (!selected) {
       setEoFile(null);
       setEoFileError(undefined);
@@ -728,6 +1050,14 @@ export function FirebaseEegUpload() {
     const error = validateFile(selected);
     setEoFile(error ? null : selected);
     setEoFileError(error);
+    if (!error && apiBaseUrl && selected.name.toLowerCase().endsWith(".mat")) {
+      void inspectMatFile(apiBaseUrl, selected).then((inspected) => {
+        if (inspected && inspected.missing.length > 0 && inspected.variables.length > 0) {
+          setEoMatInspect(inspected);
+          setEoMatMeta(initMatMeta(inspected, "Eyes Open"));
+        }
+      });
+    }
   }
 
   function handleEcChange(event: ChangeEvent<HTMLInputElement>) {
@@ -753,9 +1083,10 @@ export function FirebaseEegUpload() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const nextEcFileError = ecFile
-      ? undefined
-      : "Choose an Eyes Closed recording to analyze.";
+    const nextEcFileError =
+      ecFile || eoFile
+        ? undefined
+        : "Choose at least one EEG recording (Eyes Closed or Eyes Open) to analyze.";
     const nextConsentError = consent
       ? undefined
       : "Confirm that you may analyze these files.";
@@ -767,21 +1098,66 @@ export function FirebaseEegUpload() {
 
     if (
       !apiBaseUrl ||
+      serviceState !== "ready" ||
       nextEcFileError ||
       eoFileError ||
       nextConsentError ||
-      !ecFile
+      (!ecFile && !eoFile)
     ) {
+      return;
+    }
+
+    if (ecMatInspect && ecMatMeta && !ecMatMeta.confirmed) {
+      setFormError("Confirm the Eyes Closed MAT metadata configuration before analyzing.");
+      return;
+    }
+    if (eoMatInspect && eoMatMeta && !eoMatMeta.confirmed) {
+      setFormError("Confirm the Eyes Open MAT metadata configuration before analyzing.");
       return;
     }
 
     setSubmitting(true);
     setResult(null);
+    setSaveNotice(null);
+    setPdfError(null);
 
     try {
-      const saved = saveAnalysis && user && sync?.subjectId && sync.consent.status === "granted"
-        ? { subjectId: sync.subjectId, token: await user.getIdToken() } : undefined;
-      const analyzed = await requestPrediction(apiBaseUrl, ecFile, eoFile, saved);
+      const clientRequestId = crypto.randomUUID();
+      let saved: { subjectId: string; token: string; clientRequestId?: string } | undefined;
+      if (saveToHistory && user) {
+        setProcessingStage("Confirming EEG saving & explanation preferences…");
+        try {
+          const authTarget = await eegBackend.ensureEegConsents({
+            saveToHistory,
+            useAiExplanation,
+          });
+          if (authTarget) {
+            saved = { ...authTarget, clientRequestId };
+          }
+        } catch (consentErr) {
+          setSaveNotice(
+            consentErr instanceof Error
+              ? `Cloud saving failed (${consentErr.message}). Running transient analysis only.`
+              : "Could not initialize Firestore session saving. Running transient analysis only.",
+          );
+        }
+      } else if (!saveToHistory) {
+        setSaveNotice("Cloud saving is disabled for this upload, so this result is not saved in Session History.");
+      }
+
+      setProcessingStage(
+        saved
+          ? "Analyzing EEG, saving session to Firestore, generating AI explanation & PDF report…"
+          : "Analyzing EEG recordings…",
+      );
+      const analyzed = await requestPrediction(
+        apiBaseUrl,
+        ecFile,
+        eoFile,
+        saved,
+        ecMatMeta,
+        eoMatMeta,
+      );
       setResult(analyzed);
       recordEegRun({ id: (analyzed.status === "scored" ? analyzed.prediction.analysisId : analyzed.analysisId) || crypto.randomUUID(),
         at: new Date().toISOString(), label: "EEG analysis", result: analyzed, saved: Boolean(saved) }, user?.uid);
@@ -794,6 +1170,7 @@ export function FirebaseEegUpload() {
       }
     } finally {
       setSubmitting(false);
+      setProcessingStage(null);
     }
   }
 
@@ -801,12 +1178,12 @@ export function FirebaseEegUpload() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="Participant workspace"
-        title="EEG ADHD screening"
-        description="Upload Eyes Closed and optional Eyes Open EEG recordings for a research-model ADHD or Control estimate. Files are processed transiently and are not saved."
+        title="EEG recording analysis"
+        description="Review scalp signals, electrode coverage and recording quality. Add separate Eyes Closed and Eyes Open recordings to measure reactivity."
         meta={
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={apiBaseUrl ? "success" : "warning"} dot>
-              {apiBaseUrl ? "Model connected" : "Backend missing"}
+            <Badge tone={serviceState === "ready" ? "success" : "warning"} dot>
+              {serviceState === "ready" ? "Signal analysis ready" : serviceState === "checking" ? "Checking service…" : "Analysis service unavailable"}
             </Badge>
             <Badge tone="outline">Not a diagnosis</Badge>
             <span className="text-xs text-ink-subtle">
@@ -822,6 +1199,7 @@ export function FirebaseEegUpload() {
         }
       />
 
+      {apiBaseUrl && serviceState === "unavailable" ? <Alert tone="warning" title="Analysis service is not ready"><p>The signal analysis service could not be reached. Your files have not been sent.</p><Button variant="outline" size="sm" onClick={() => { setServiceState("checking"); setHealthRetry(value => value + 1); }}>Retry service connection</Button></Alert> : null}
       {!apiBaseUrl ? (
         <Alert tone="warning" title="Analysis backend not configured">
           Set <span className="font-mono">NEXT_PUBLIC_API_BASE_URL</span> to the
@@ -830,14 +1208,14 @@ export function FirebaseEegUpload() {
         </Alert>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
+      <div className={result ? "min-w-0 space-y-6" : "grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]"}>
         <Card>
           <CardHeader>
             <CardTitle>Upload recordings</CardTitle>
             <CardDescription>
-              Eyes Closed is required. Adding Eyes Open enables the EC-EO
-              reactivity features. Files that cannot be read as EEG return an
-              Unscored reason instead of a prediction.
+              {classificationReady
+                ? `RG-AGTL + XGBoost model ready (${modelArtifactVersion ?? "local bundle"}). Paired Eyes Closed and Eyes Open recordings follow the TDBRAIN-aligned protocol; single-condition uploads (EC only or EO only) run the same encoder without EC/EO reactivity.`
+                : "Upload an Eyes Closed and/or Eyes Open recording to run montage harmonization, spectral analysis, and quality screening."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -854,15 +1232,25 @@ export function FirebaseEegUpload() {
               <RecordingPicker
                 id="restEC-file"
                 title="Eyes Closed recording"
-                required
+                required={false}
                 file={ecFile}
                 error={ecFileError}
-                hint="Required. BDF, EDF, FIF, SET, or MAT (v5-v7.3). Core 10-20 channels are harmonized to the 26-channel model."
+                hint="Optional if uploading Eyes Open only. Supports EDF/EDF+, BDF, GDF, FIF, continuous SET or MAT."
                 inputRef={ecInputRef}
                 disabled={submitting}
                 onChange={handleEcChange}
                 onClear={clearEcFile}
               />
+
+              {ecMatInspect && ecMatMeta ? (
+                <MatMetadataDialog
+                  title="Eyes Closed"
+                  defaultCondition="Eyes Closed"
+                  inspected={ecMatInspect}
+                  value={ecMatMeta}
+                  onChange={setEcMatMeta}
+                />
+              ) : null}
 
               <RecordingPicker
                 id="restEO-file"
@@ -870,12 +1258,22 @@ export function FirebaseEegUpload() {
                 required={false}
                 file={eoFile}
                 error={eoFileError}
-                hint="Optional. Adds frontal theta and alpha reactivity to the 24-feature vector."
+                hint="Choose a distinct Eyes Open recording from the same participant and session for paired analysis."
                 inputRef={eoInputRef}
                 disabled={submitting}
                 onChange={handleEoChange}
                 onClear={clearEoFile}
               />
+
+              {eoMatInspect && eoMatMeta ? (
+                <MatMetadataDialog
+                  title="Eyes Open"
+                  defaultCondition="Eyes Open"
+                  inspected={eoMatInspect}
+                  value={eoMatMeta}
+                  onChange={setEoMatMeta}
+                />
+              ) : null}
 
               <div className="space-y-1.5">
                 <label className="flex items-start gap-2.5 text-sm leading-6 text-ink-muted">
@@ -893,8 +1291,7 @@ export function FirebaseEegUpload() {
                   />
                   <span>
                     I confirm I have permission to analyze these files and
-                    understand that the result is a research estimate, not a
-                    diagnosis.
+                    confirm the recording conditions selected above.
                   </span>
                 </label>
                 {consentError ? (
@@ -902,23 +1299,56 @@ export function FirebaseEegUpload() {
                 ) : null}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-5">
-                {sync ? <label className="flex w-full items-start gap-2 text-sm text-ink-muted">
-                  <input type="checkbox" checked={saveAnalysis} onChange={(e) => setSaveAnalysis(e.target.checked)} disabled={submitting || sync.consent.status !== "granted"} />
-                  Save the analysis summary to my session history. No recording or signal samples are stored.
-                  {sync.consent.status !== "granted" ? " Grant research consent in Digital Twin to enable saving." : ""}
-                </label> : null}
-                <Button type="submit" disabled={submitting || !apiBaseUrl}>
-                  {submitting ? (
-                    <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
-                  ) : (
-                    <BrainCircuit aria-hidden="true" className="size-4" />
-                  )}
-                  {submitting ? "Analyzing recordings..." : "Analyze recordings"}
-                </Button>
-                <ButtonLink href="/participant" variant="outline">
-                  Cancel
-                </ButtonLink>
+              <div className="space-y-3 border-t border-line pt-5">
+                {user ? (
+                  <div className="space-y-2 rounded-lg border border-line bg-slate-50/70 p-3 text-sm text-ink-muted">
+                    <label className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={saveToHistory}
+                        onChange={(e) => setSaveToHistory(e.target.checked)}
+                        disabled={submitting}
+                        className="mt-1 size-4 shrink-0 rounded border-line-strong accent-brand-700"
+                      />
+                      <span>
+                        Save this EEG analysis, explanation, and PDF report to Session History (Firestore).
+                        Raw EEG files and signal arrays are never stored.
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={saveToHistory && useAiExplanation}
+                        onChange={(e) => setUseAiExplanation(e.target.checked)}
+                        disabled={submitting || !saveToHistory}
+                        className="mt-1 size-4 shrink-0 rounded border-line-strong accent-brand-700"
+                      />
+                      <span>
+                        Generate AI explanation via Llama (sends only derived aggregate metrics, never raw EEG or personal identifiers).
+                      </span>
+                    </label>
+                  </div>
+                ) : null}
+
+                {processingStage ? (
+                  <Alert tone="info" title="Processing EEG workflow">
+                    {processingStage}
+                  </Alert>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Button type="submit" disabled={submitting || !apiBaseUrl || serviceState !== "ready"}>
+                    {submitting ? (
+                      <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                    ) : (
+                      <BrainCircuit aria-hidden="true" className="size-4" />
+                    )}
+                    {submitting ? "Analyzing recordings..." : "Analyze recordings"}
+                  </Button>
+                  <ButtonLink href="/participant" variant="outline">
+                    Cancel
+                  </ButtonLink>
+                </div>
               </div>
               <p aria-live="polite" className="sr-only">
                 {submitting ? "Analyzing the uploaded recordings." : ""}
@@ -927,50 +1357,314 @@ export function FirebaseEegUpload() {
           </CardContent>
         </Card>
 
-        <div className="space-y-4">
-          {result ? (
-            result.status === "unscored" ? (
-              <UnscoredResult reason={result.reason} />
-            ) : (
-              <div className="space-y-4"><PredictionResult result={result.prediction} />
-                {result.prediction.analysis ? <Card className="p-4"><h3 className="font-semibold text-ink">Analysis and quality</h3>
-                  <p className="mt-2 text-sm leading-6 text-ink-muted">{String(result.prediction.analysis.eyes_closed_windows_used ?? result.prediction.windowsAnalyzed)} Eyes Closed windows used.
-                    {result.prediction.analysis.amplitude_fallback_used ? " Amplitude-screen fallback was used: interpret this recording cautiously." : " Amplitude-screen fallback was not used."}
-                    {!result.prediction.analysis.scaler_loaded ? " Training scaler statistics are missing; the model currently uses identity scaling." : ""}
-                    {" "}The training-to-serving feature contract remains unverified; this is not a clinical diagnosis.</p>
-                </Card> : null}
-                {result.prediction.signalPreview ? <EegSignalPlot preview={result.prediction.signalPreview} />
-                  : <p className="text-sm text-ink-muted">Signal samples are not stored with saved summaries. Analyze the recording again to generate a waveform preview.</p>}
+        <div ref={resultRef} tabIndex={-1} role="region" aria-label="EEG analysis results" className="min-w-0 space-y-4 scroll-mt-20">
+          {result ? (() => {
+            const activeAnalysisId =
+              result.status === "unscored" ? result.analysisId : result.prediction.analysisId;
+            const activeReportStatus =
+              result.status === "unscored" ? result.reportStatus : result.prediction.reportStatus;
+            const activeExplanation =
+              result.status === "unscored" ? result.explanation : result.prediction.explanation;
+            const canDownloadSaved = Boolean(activeAnalysisId && eegBackend.subjectId && apiBaseUrl && user);
+
+            const handleDownloadReport = () => {
+              if (!activeAnalysisId || !eegBackend.subjectId || !apiBaseUrl || !user) return;
+              setDownloadingPdf(true);
+              setPdfError(null);
+              const client = createBackendClient({
+                baseUrl: apiBaseUrl,
+                getIdToken: (force) => user.getIdToken(force),
+              });
+              void client
+                .downloadEegReportPdf(eegBackend.subjectId, activeAnalysisId)
+                .then((blob) => {
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = `attune-eeg-${activeAnalysisId.slice(0, 8)}.pdf`;
+                  document.body.append(link);
+                  link.click();
+                  link.remove();
+                  URL.revokeObjectURL(url);
+                })
+                .catch((err) =>
+                  setPdfError(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not download PDF report. You can retry without re-uploading.",
+                  ),
+                )
+                .finally(() => setDownloadingPdf(false));
+            };
+
+            const handleRetryReport = () => {
+              if (!activeAnalysisId || !eegBackend.subjectId || !apiBaseUrl || !user) return;
+              setRetryingPdf(true);
+              setPdfError(null);
+              const client = createBackendClient({
+                baseUrl: apiBaseUrl,
+                getIdToken: (force) => user.getIdToken(force),
+              });
+              void client
+                .regenerateEegReport(eegBackend.subjectId, activeAnalysisId)
+                .then((res) => {
+                  setResult((prev) => {
+                    if (!prev) return prev;
+                    if (prev.status === "unscored") {
+                      return {
+                        ...prev,
+                        reportId: res.report_id ?? prev.reportId,
+                        reportStatus: res.report_status ?? "ready",
+                        reportError: null,
+                      };
+                    }
+                    return {
+                      ...prev,
+                      prediction: {
+                        ...prev.prediction,
+                        reportId: res.report_id ?? prev.prediction.reportId,
+                        reportStatus: res.report_status ?? "ready",
+                        reportError: null,
+                      },
+                    };
+                  });
+                })
+                .catch((err) =>
+                  setPdfError(
+                    err instanceof Error ? err.message : "Could not regenerate the PDF report.",
+                  ),
+                )
+                .finally(() => setRetryingPdf(false));
+            };
+
+            const reportBanner = canDownloadSaved ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/40 p-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone="success">Analysis completed</Badge>
+                    <Badge tone="outline">
+                      {activeExplanation?.provider === "llama"
+                        ? "Llama explanation ready"
+                        : "Deterministic explanation ready"}
+                    </Badge>
+                    <Badge
+                      tone={
+                        activeReportStatus === "failed"
+                          ? "warning"
+                          : activeReportStatus === "pending"
+                            ? "outline"
+                            : "brand"
+                      }
+                    >
+                      {activeReportStatus === "failed"
+                        ? "Report failed"
+                        : activeReportStatus === "pending"
+                          ? "Generating report…"
+                          : "Report ready"}
+                    </Badge>
+                    <Badge tone="neutral">Saved to Session History</Badge>
+                  </div>
+                  <p className="font-mono text-xs text-ink-subtle">
+                    Session ID: {activeAnalysisId}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeReportStatus === "failed" ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={retryingPdf}
+                      onClick={handleRetryReport}
+                    >
+                      {retryingPdf ? "Retrying report…" : "Retry Report Generation"}
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    disabled={downloadingPdf || retryingPdf}
+                    onClick={handleDownloadReport}
+                  >
+                    {downloadingPdf ? "Preparing PDF…" : "Download Full Report"}
+                  </Button>
+                  <ButtonLink href="/participant/sessions" variant="outline" size="sm">
+                    Open Session History
+                  </ButtonLink>
+                </div>
+                {pdfError ? (
+                  <Alert tone="danger" title="PDF report action failed" className="w-full">
+                    {pdfError}
+                  </Alert>
+                ) : null}
               </div>
-            )
-          ) : (
+            ) : null;
+
+            return (
+              <>
+                {saveNotice ? (
+                  <Alert tone="warning" title="Session not saved to Firestore">
+                    {saveNotice}
+                  </Alert>
+                ) : null}
+                {result.status === "unscored" ? (
+                  <>
+                    <UnscoredResult result={result} />
+                    {reportBanner}
+                  </>
+                ) : (
+                  <div className="min-w-0 space-y-4">
+                    {/* 1. ADHD or Control prediction + 4. Biomarker highlights */}
+                    <PredictionResult result={result.prediction} />
+
+                    {/* Top Download Full Report & Backend Status */}
+                    {reportBanner}
+
+                    {/* 2. Simple explanation & 3. Key findings */}
+                    {result.prediction.explanation ? (
+                      <Card>
+                        <CardHeader>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <CardTitle>AI Explanation &amp; Key Findings</CardTitle>
+                            <Badge tone={result.prediction.explanation.provider === "llama" ? "brand" : "outline"}>
+                              {result.prediction.explanation.provider === "llama"
+                                ? `Llama · ${result.prediction.explanation.model ?? "LLM"}`
+                                : `Deterministic fallback${
+                                    result.prediction.explanation.provider_detail
+                                      ? ` (${result.prediction.explanation.provider_detail})`
+                                      : ""
+                                  }`}
+                            </Badge>
+                          </div>
+                          <CardDescription>
+                            {result.prediction.explanation.disclaimer ??
+                              "Research description of recorded brain-signal features; not a diagnosis."}
+                          </CardDescription>
+                        </CardHeader>
+                        <CardContent className="space-y-3 text-sm">
+                          {result.prediction.explanation.simple ? (
+                            <div>
+                              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                                Simple explanation
+                              </p>
+                              <p className="mt-1 leading-6 text-ink">{result.prediction.explanation.simple}</p>
+                            </div>
+                          ) : null}
+                          {result.prediction.explanation.what_eeg_showed ? (
+                            <div>
+                              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                                What the EEG showed
+                              </p>
+                              <p className="mt-1 leading-6 text-ink-muted">
+                                {result.prediction.explanation.what_eeg_showed}
+                              </p>
+                            </div>
+                          ) : null}
+                          {result.prediction.explanation.understanding_prediction ? (
+                            <div>
+                              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                                Understanding the prediction
+                              </p>
+                              <p className="mt-1 leading-6 text-ink-muted">
+                                {result.prediction.explanation.understanding_prediction}
+                              </p>
+                            </div>
+                          ) : null}
+                          {result.prediction.explanation.key_findings?.length ? (
+                            <div>
+                              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                                Key findings
+                              </p>
+                              <ul className="mt-1 list-disc space-y-1 pl-5 text-ink-muted">
+                                {result.prediction.explanation.key_findings.map((item) => (
+                                  <li key={item}>{item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+                        </CardContent>
+                      </Card>
+                    ) : null}
+
+                    {/* 5 & 6. EEG visualizations, frequency & connectivity analysis */}
+                    {result.prediction.visualizations.length ? (
+                      <EegAnalysisPlots values={result.prediction.visualizations} />
+                    ) : result.prediction.signalPreview ? (
+                      <EegSignalPlot preview={result.prediction.signalPreview} />
+                    ) : (
+                      <p className="text-sm text-ink-muted">
+                        Signal samples are not stored with saved summaries. Analyze the recording again to generate a waveform preview.
+                      </p>
+                    )}
+
+                    {/* 7. Technical interpretation & limitations */}
+                    {result.prediction.explanation?.technical || result.prediction.explanation?.limitations?.length ? (
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>Technical Interpretation &amp; Limitations</CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-3 text-sm leading-6 text-ink-muted">
+                          {result.prediction.explanation?.technical ? (
+                            <p>{result.prediction.explanation.technical}</p>
+                          ) : null}
+                          {result.prediction.explanation?.limitations?.length ? (
+                            <ul className="list-disc space-y-1 pl-5 text-xs text-ink-subtle">
+                              {result.prediction.explanation.limitations.map((lim) => (
+                                <li key={lim}>{lim}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </CardContent>
+                      </Card>
+                    ) : null}
+
+                    {/* 8. Channel harmonization & preprocessing details (collapsible) */}
+                    {readRecordingReports(result.prediction.analysis).length > 0 ? (
+                      <Card className="p-4">
+                        <details>
+                          <summary className="cursor-pointer text-sm font-semibold text-ink">
+                            Channel harmonization &amp; preprocessing details
+                          </summary>
+                          <div className="mt-3 space-y-3">
+                            {readRecordingReports(result.prediction.analysis).map((report) => (
+                              <HarmonizationReport key={report.condition} report={report} />
+                            ))}
+                          </div>
+                        </details>
+                      </Card>
+                    ) : null}
+
+                    {/* 9. Bottom Report Download Section */}
+                    {reportBanner}
+                  </div>
+                )}
+              </>
+            );
+          })() : (
             <Card>
               <CardHeader>
                 <CardTitle>What the result includes</CardTitle>
                 <CardDescription>
-                  One integrated model estimate plus the full set of EEG features
-                  used by the classifier.
+                  Each usable recording includes a channel report and signal plots.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {[
                   {
                     icon: BrainCircuit,
-                    title: "ADHD or Control estimate",
+                    title: "Electrode coverage",
                     detail:
-                      "The model probability is compared with its decision threshold.",
+                      "Review measured and reconstructed electrodes, sampling rate and rejected windows.",
                   },
                   {
                     icon: Activity,
                     title: "Full biomarker breakdown",
                     detail:
-                      "All 24 bandpower, gradient, ratio, connectivity, and EC-EO reactivity features.",
+                      "Band power, gradients, ratios and connectivity. Paired recordings also include theta and alpha reactivity.",
                   },
                   {
                     icon: ShieldCheck,
                     title: "Transient processing",
                     detail:
-                      "Uploaded bytes are analyzed in memory and are not saved to your account.",
+                      "Recordings are processed transiently and are not retained or saved to your account.",
                   },
                 ].map((item) => (
                   <div key={item.title} className="flex gap-3">
