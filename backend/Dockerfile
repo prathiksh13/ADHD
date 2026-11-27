@@ -17,12 +17,24 @@ WORKDIR /srv
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser
 
 # Dependencies first, so this layer is cached until requirements.txt changes.
-COPY requirements.txt ./
-RUN pip install -r requirements.txt
+COPY requirements.txt requirements-rag.txt ./
 
-# Only the application: no tests, scripts, archive, env files or emulator logs.
+# Install CPU-only PyTorch
+RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+# Install backend and RAG dependencies
+RUN pip install -r requirements.txt -r requirements-rag.txt
+
 COPY app ./app
 COPY models ./models
+
+# Copy RAG knowledge index
+COPY --chown=appuser:appuser .attune-rag ./.attune-rag
+
+# Download embedding and reranker models
+RUN python -c "from sentence_transformers import SentenceTransformer, CrossEncoder; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', cache_folder='/srv/.attune-rag/models'); CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2', cache_folder='/srv/.attune-rag/models')"
+
+RUN chown -R appuser:appuser /srv/.attune-rag
 
 USER appuser
 EXPOSE 8080
