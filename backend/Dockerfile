@@ -22,6 +22,7 @@ RUN pip install -r requirements.txt
 
 # Only the application: no tests, scripts, archive, env files or emulator logs.
 COPY app ./app
+COPY models ./models
 
 USER appuser
 EXPOSE 8080
