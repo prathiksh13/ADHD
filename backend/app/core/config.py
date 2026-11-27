@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     firebase_project_id: str | None = None
     google_application_credentials: Path | None = None
     firestore_database_id: str = "(default)"
+    frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     log_level: str = "INFO"
     # Restored EEG model and transient-upload contract.
@@ -73,7 +74,12 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        origins: list[str] = []
+        for raw in (self.frontend_url, *self.cors_origins.split(",")):
+            origin = raw.strip().rstrip("/")
+            if origin and origin not in origins:
+                origins.append(origin)
+        return origins
 
 
 @lru_cache(maxsize=1)

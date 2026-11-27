@@ -42,9 +42,10 @@ explicitly identified. Legacy T3/T4/T5/T6 aliases map to T7/T8/P7/P8.
 A recording with sparse/missing core coverage, duplicate electrode aliases,
 unknown channel order or missing sampling-rate metadata returns Unscored with a
 reason. Arbitrary channel counts do not guarantee model compatibility. MAT files
-should include `labels`, `sfreq`/`srate` and `units` (V/mV/uV/nV). Declared voltage
-units take precedence. Legacy numeric-range unit inference is disclosed; ambiguous
-ADC counts are rejected rather than assigned an invented physical amplitude.
+must include discoverable `labels`, `sfreq`/`srate` and `units` (V/mV/uV/nV); the
+upload page no longer offers a manual metadata override. Declared voltage units
+take precedence. Legacy numeric-range unit inference is disclosed; ambiguous ADC
+counts are rejected rather than assigned an invented physical amplitude.
 
 The supplied bundle lacks training scaler statistics and a validated threshold;
 the separate graph encoder has no supplied model class and is not loaded. These

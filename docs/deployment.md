@@ -32,7 +32,8 @@ All via environment variables (or `backend/.env` locally; never commit it).
 | `FIREBASE_PROJECT_ID` | none | Project used to verify tokens and reach Firestore. Required. |
 | `FIRESTORE_DATABASE_ID` | `(default)` | Firestore database. |
 | `ENVIRONMENT` | `development` | Set to `production` to send HSTS. |
-| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated exact browser origins. Never `*`. |
+| `FRONTEND_URL` | `http://localhost:3000` | Primary browser origin allowed by CORS. Trailing slash is removed. |
+| `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Optional additional exact browser origins, comma-separated. Never `*`. |
 | `LOG_LEVEL` | `INFO` | Logs never contain tokens, request bodies, trial events or message content. |
 | `MAX_REQUEST_BYTES` | `262144` | Larger request bodies get 413. The biggest legitimate request is a 24-trial batch (a few KB). |
 | `RATE_LIMIT_PER_MINUTE` | `240` | Per authenticated caller (hashed token). `0` disables. |
@@ -47,6 +48,33 @@ configuration in the frontend is public by design and is not a secret.
 
 **Health.** `GET /health/live` (process only) and `GET /health/ready` (reads Firestore; 503
 when unavailable). Both are exempt from rate limiting.
+
+## Frontend configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_DATA_PROVIDER` | `firebase` | Only Firebase is supported. |
+| `NEXT_PUBLIC_API_URL` | `http://127.0.0.1:8000` | FastAPI origin without `/api/v1`. |
+| `NEXT_PUBLIC_API_BASE_URL` | unset | Legacy alias; used only when `NEXT_PUBLIC_API_URL` is empty. |
+| `NEXT_PUBLIC_FIREBASE_*` | none | Public Firebase Web App values. Required. |
+
+`NEXT_PUBLIC_*` values are inlined at build time. Change the API URL or Firebase
+project, then rebuild/redeploy. Do not put service-account credentials or Admin
+SDK secrets in any `NEXT_PUBLIC_*` variable.
+
+## Render and Vercel
+
+- **Vercel**: import the repository, set **Root Directory** to `frontend`, and add
+  the `NEXT_PUBLIC_*` variables above for Production and Preview. Vercel detects
+  Next.js; no custom build command is required.
+- **Render**: the repository includes `render.yaml` for `backend/` as a Python
+  web service and `frontend/` as a Node web service. After the first deploy, set
+  the synced environment variables: `FRONTEND_URL` on the API to the frontend
+  origin and `NEXT_PUBLIC_API_URL` on the frontend to the API origin. Both values
+  are required for cross-origin browser requests.
+- The included Dockerfiles remain valid for container hosts. For the frontend,
+  pass `NEXT_PUBLIC_API_URL` (or the legacy `NEXT_PUBLIC_API_BASE_URL`) and the
+  Firebase Web App values as build arguments.
 
 ## What the hardening does and does not do
 

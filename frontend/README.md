@@ -9,7 +9,8 @@ and settings require the user's own account.
 
 Copy `.env.example` to `.env.local` and set the public Firebase Web app values.
 `NEXT_PUBLIC_DATA_PROVIDER=firebase` is the only supported provider and the default.
-For EEG prediction, set `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`.
+For EEG prediction, set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000`
+(`NEXT_PUBLIC_API_BASE_URL` is still accepted as a legacy alias).
 
 ```powershell
 npm install

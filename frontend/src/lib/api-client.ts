@@ -183,7 +183,7 @@ export function createApiClient({
 
       if (!baseUrl) {
         throw new ServiceUnavailableError(
-          "No active remote API base URL is configured. Select remote mode and set NEXT_PUBLIC_API_BASE_URL after a backend base URL is confirmed.",
+          "No active API base URL is configured. Set NEXT_PUBLIC_API_URL to the FastAPI backend origin.",
           "not-configured",
         );
       }

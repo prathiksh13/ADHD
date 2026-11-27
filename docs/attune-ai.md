@@ -26,7 +26,7 @@ npm ci
 npm run dev
 ```
 
-Use the existing Firebase client configuration and set `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000` in the frontend environment. Set the following server variables in `backend/.env`. Supply an authorized Groq key privately. Use the existing server Firebase project and credentials for account history. Production requires a persistent local volume for the index and model cache.
+Use the existing Firebase client configuration and set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` in the frontend environment (`NEXT_PUBLIC_API_BASE_URL` is a legacy alias). Set the following server variables in `backend/.env`. Supply an authorized Groq key privately. Use the existing server Firebase project and credentials for account history. Production requires a persistent local volume for the index and model cache.
 
 ```dotenv
 LLAMA_ENABLED=true

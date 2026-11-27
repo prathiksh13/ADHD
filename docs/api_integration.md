@@ -162,10 +162,12 @@ Policy choices, recorded for review:
 
 ## Frontend API layer (`frontend/src/lib/backend/`, `frontend/src/features/backend/`)
 
-**Mode.** Set `NEXT_PUBLIC_DATA_PROVIDER=firebase` and `NEXT_PUBLIC_API_BASE_URL`
-(backend origin, no `/api/v1`) to enable *API-backed Firebase mode*: Firebase
-Authentication for identity, FastAPI for CPT persistence. Without a base URL,
-Firebase mode behaves exactly as before (direct Firestore summary writes).
+**Mode.** Set `NEXT_PUBLIC_DATA_PROVIDER=firebase` and `NEXT_PUBLIC_API_URL`
+(backend origin, no `/api/v1`; defaults to `http://127.0.0.1:8000`) to enable
+*API-backed Firebase mode*: Firebase Authentication for identity, FastAPI for
+CPT persistence. `NEXT_PUBLIC_API_BASE_URL` remains a legacy alias. Set
+`NEXT_PUBLIC_ACTIVITY_PERSISTENCE=backend` to use API persistence; otherwise
+Firebase mode keeps direct Firestore summary writes.
 
 - `types.ts` — wire types mirroring `backend/app/schemas.py` (the real contract;
   `frontend/src/types/api.ts` remains an unconnected proposal).

@@ -58,6 +58,17 @@ def test_profile_patch_cannot_assign_a_role(test_app, participant_headers):
     assert profile.json()["role"] == "participant"
 
 
+def test_frontend_url_is_merged_into_cors_origins():
+    settings = Settings(
+        frontend_url="https://attune.example.test/",
+        cors_origins="https://attune.example.test,http://127.0.0.1:3000",
+    )
+    assert settings.cors_origin_list == [
+        "https://attune.example.test",
+        "http://127.0.0.1:3000",
+    ]
+
+
 def test_unconfigured_integrations_are_reported_without_fake_outputs(test_app, participant_headers, tmp_path):
     app, client = test_app
     app.state.settings.rag_directory = tmp_path

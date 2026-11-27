@@ -128,7 +128,7 @@ The folder `emotion model/` is a separate, unrelated experiment and is **not** p
 
 ### Two run modes
 - **Demo mode** (`NEXT_PUBLIC_DATA_PROVIDER=demo`, the default for new setups). No sign-in. Synthetic data. Activity results stay in the browser tab and clear on reload.
-- **Firebase mode** (`NEXT_PUBLIC_DATA_PROVIDER=firebase`). Real sign-in. If `NEXT_PUBLIC_API_BASE_URL` points to the FastAPI backend, scored runs are saved through the API after explicit research consent.
+- **Firebase mode** (`NEXT_PUBLIC_DATA_PROVIDER=firebase`). Real sign-in. If `NEXT_PUBLIC_API_URL` (or the legacy `NEXT_PUBLIC_API_BASE_URL`) points to the FastAPI backend, scored runs are saved through the API after explicit research consent.
 
 ---
 

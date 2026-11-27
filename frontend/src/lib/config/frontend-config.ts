@@ -22,8 +22,11 @@ export type FrontendConfig =
       error: string;
     };
 
+export const DEFAULT_API_URL = "http://127.0.0.1:8000";
+
 export interface FrontendEnvironment {
   NEXT_PUBLIC_DATA_PROVIDER?: string;
+  NEXT_PUBLIC_API_URL?: string;
   NEXT_PUBLIC_API_BASE_URL?: string;
   NEXT_PUBLIC_FIREBASE_API_KEY?: string;
   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?: string;
@@ -35,11 +38,7 @@ export interface FrontendEnvironment {
 function parseApiBaseUrl(
   rawValue: string | undefined,
 ): { value: string | null; error?: string } {
-  const value = rawValue?.trim();
-
-  if (!value) {
-    return { value: null };
-  }
+  const value = rawValue?.trim() || DEFAULT_API_URL;
 
   let parsed: URL;
 
@@ -48,14 +47,14 @@ function parseApiBaseUrl(
   } catch {
     return {
       value: null,
-      error: "NEXT_PUBLIC_API_BASE_URL must be an absolute HTTP or HTTPS URL.",
+      error: "NEXT_PUBLIC_API_URL must be an absolute HTTP or HTTPS URL.",
     };
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return {
       value: null,
-      error: "NEXT_PUBLIC_API_BASE_URL must use HTTP or HTTPS.",
+      error: "NEXT_PUBLIC_API_URL must use HTTP or HTTPS.",
     };
   }
 
@@ -63,7 +62,7 @@ function parseApiBaseUrl(
     return {
       value: null,
       error:
-        "Do not put credentials in NEXT_PUBLIC_API_BASE_URL; browser-visible URLs must not contain secrets.",
+        "Do not put credentials in NEXT_PUBLIC_API_URL; browser-visible URLs must not contain secrets.",
     };
   }
 
@@ -71,7 +70,7 @@ function parseApiBaseUrl(
     return {
       value: null,
       error:
-        "NEXT_PUBLIC_API_BASE_URL must not contain a query string or fragment.",
+        "NEXT_PUBLIC_API_URL must not contain a query string or fragment.",
     };
   }
 
@@ -95,7 +94,7 @@ export function parseFrontendConfig(
   }
 
   const parsedApiBaseUrl = parseApiBaseUrl(
-    environment.NEXT_PUBLIC_API_BASE_URL,
+    environment.NEXT_PUBLIC_API_URL || environment.NEXT_PUBLIC_API_BASE_URL,
   );
 
   const firebaseConfigValues = {
@@ -156,6 +155,7 @@ export function parseFrontendConfig(
 export function getFrontendConfig(): FrontendConfig {
   return parseFrontendConfig({
     NEXT_PUBLIC_DATA_PROVIDER: process.env.NEXT_PUBLIC_DATA_PROVIDER,
+    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
     NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,
     NEXT_PUBLIC_FIREBASE_API_KEY: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
     NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:

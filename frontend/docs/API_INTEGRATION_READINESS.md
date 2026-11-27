@@ -69,7 +69,7 @@ new build/deployment.
 | Variable | Purpose | Default / validation |
 | --- | --- | --- |
 | `NEXT_PUBLIC_DATA_PROVIDER` | Selects `demo`, `remote`, or `firebase`. | Defaults to `demo`; other values are rejected. |
-| `NEXT_PUBLIC_API_BASE_URL` | Public base URL reserved for a future custom backend. | Used only in remote mode; must be absolute HTTP(S), without credentials, query, or fragment. |
+| `NEXT_PUBLIC_API_URL` | Public FastAPI origin without `/api/v1`. | Defaults to `http://127.0.0.1:8000`; must be absolute HTTP(S), without credentials, query, or fragment. `NEXT_PUBLIC_API_BASE_URL` is a legacy alias. |
 | `NEXT_PUBLIC_FIREBASE_API_KEY` | Firebase Web App configuration. | Required in Firebase mode; public client configuration, not a secret. |
 | `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | Firebase Web App configuration. | Required in Firebase mode. |
 | `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Firebase Web App configuration. | Required in Firebase mode and must match the confirmed project. |
@@ -77,8 +77,8 @@ new build/deployment.
 | `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | Firebase Web App configuration. | Required in Firebase mode by this frontend configuration. |
 
 All `NEXT_PUBLIC_*` values are public and must never contain credentials,
-tokens, or secrets. The example `http://localhost:8000` is only a local-development placeholder;
-there is no server at that address in this project. `.env.example` is the only
+tokens, or secrets. The default `http://127.0.0.1:8000` is only a local-development
+placeholder. `.env.example` is the only
 environment file intended for source control; real `.env*` files remain ignored.
 
 ## API client and errors

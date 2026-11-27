@@ -52,7 +52,7 @@ export default defineConfig({
       env: {
         NEXT_PUBLIC_DATA_PROVIDER: "firebase",
         NEXT_PUBLIC_ACTIVITY_PERSISTENCE: "backend",
-        NEXT_PUBLIC_API_BASE_URL: `http://127.0.0.1:${API_PORT}`,
+        NEXT_PUBLIC_API_URL: `http://127.0.0.1:${API_PORT}`,
         NEXT_PUBLIC_FIREBASE_API_KEY: "fake-api-key",
         NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: `${PROJECT_ID}.firebaseapp.com`,
         NEXT_PUBLIC_FIREBASE_PROJECT_ID: PROJECT_ID,

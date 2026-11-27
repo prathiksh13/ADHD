@@ -41,11 +41,7 @@ import { createBackendClient } from "@/lib/backend/client";
 import { clamp, formatPercent } from "@/lib/utils";
 
 import { HarmonizationReport, readRecordingReports, type RecordingReport } from "./harmonization-report";
-import {
-  MatMetadataDialog,
-  type MatInspectResponse,
-  type MatMetadataOverride,
-} from "./mat-metadata-dialog";
+import type { MatInspectResponse } from "./mat-metadata-dialog";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_FILE_LABEL = "50 MB";
@@ -411,8 +407,6 @@ async function requestPrediction(
   ecFile: File | null,
   eoFile: File | null,
   saved?: { subjectId: string; token: string; clientRequestId?: string },
-  ecMetadata?: MatMetadataOverride | null,
-  eoMetadata?: MatMetadataOverride | null,
 ): Promise<AnalysisResult> {
   const form = new FormData();
   if (saved?.clientRequestId) {
@@ -420,15 +414,9 @@ async function requestPrediction(
   }
   if (ecFile) {
     form.append("restEC_file", ecFile, ecFile.name);
-    if (ecMetadata?.confirmed) {
-      form.append("ec_metadata", JSON.stringify(ecMetadata));
-    }
   }
   if (eoFile) {
     form.append("restEO_file", eoFile, eoFile.name);
-    if (eoMetadata?.confirmed) {
-      form.append("eo_metadata", JSON.stringify(eoMetadata));
-    }
   }
 
   let response: Response;
@@ -973,10 +961,6 @@ export function FirebaseEegUpload() {
   const [eoFile, setEoFile] = useState<File | null>(null);
   const [ecFileError, setEcFileError] = useState<string>();
   const [eoFileError, setEoFileError] = useState<string>();
-  const [ecMatInspect, setEcMatInspect] = useState<MatInspectResponse | null>(null);
-  const [eoMatInspect, setEoMatInspect] = useState<MatInspectResponse | null>(null);
-  const [ecMatMeta, setEcMatMeta] = useState<MatMetadataOverride | null>(null);
-  const [eoMatMeta, setEoMatMeta] = useState<MatMetadataOverride | null>(null);
   const [consent, setConsent] = useState(false);
   const [consentError, setConsentError] = useState<string>();
   const [formError, setFormError] = useState<string>();
@@ -999,26 +983,16 @@ export function FirebaseEegUpload() {
     setRequestId(undefined);
   }
 
-  function initMatMeta(
+  function automaticMetadataError(
     inspected: MatInspectResponse,
-    condition: "Eyes Closed" | "Eyes Open",
-  ): MatMetadataOverride {
-    return {
-      data_variable: inspected.detected.data_variable ?? inspected.variables[0]?.name ?? "",
-      orientation: "auto",
-      channels: inspected.detected.labels ?? [],
-      sfreq: inspected.detected.sfreq ?? 250,
-      units: (inspected.detected.units as MatMetadataOverride["units"]) || "uV",
-      condition,
-      reference: inspected.detected.reference ?? "",
-      confirmed: false,
-    };
+    condition: string,
+  ): string | undefined {
+    if (inspected.missing.length === 0) return undefined;
+    return `${condition} MAT metadata could not be discovered automatically (${inspected.missing.join(", ")}). This recording is incompatible; upload a self-describing export instead of entering metadata manually.`;
   }
 
   function selectEcFile(selected: File | null) {
     resetResult();
-    setEcMatInspect(null);
-    setEcMatMeta(null);
     if (!selected) {
       setEcFile(null);
       setEcFileError(undefined);
@@ -1029,18 +1003,16 @@ export function FirebaseEegUpload() {
     setEcFileError(error);
     if (!error && apiBaseUrl && selected.name.toLowerCase().endsWith(".mat")) {
       void inspectMatFile(apiBaseUrl, selected).then((inspected) => {
-        if (inspected && inspected.missing.length > 0 && inspected.variables.length > 0) {
-          setEcMatInspect(inspected);
-          setEcMatMeta(initMatMeta(inspected, "Eyes Closed"));
-        }
+        const metadataError = inspected
+          ? automaticMetadataError(inspected, "Eyes Closed")
+          : undefined;
+        if (metadataError) setEcFileError(metadataError);
       });
     }
   }
 
   function selectEoFile(selected: File | null) {
     resetResult();
-    setEoMatInspect(null);
-    setEoMatMeta(null);
     if (!selected) {
       setEoFile(null);
       setEoFileError(undefined);
@@ -1051,10 +1023,10 @@ export function FirebaseEegUpload() {
     setEoFileError(error);
     if (!error && apiBaseUrl && selected.name.toLowerCase().endsWith(".mat")) {
       void inspectMatFile(apiBaseUrl, selected).then((inspected) => {
-        if (inspected && inspected.missing.length > 0 && inspected.variables.length > 0) {
-          setEoMatInspect(inspected);
-          setEoMatMeta(initMatMeta(inspected, "Eyes Open"));
-        }
+        const metadataError = inspected
+          ? automaticMetadataError(inspected, "Eyes Open")
+          : undefined;
+        if (metadataError) setEoFileError(metadataError);
       });
     }
   }
@@ -1099,19 +1071,11 @@ export function FirebaseEegUpload() {
       !apiBaseUrl ||
       serviceState !== "ready" ||
       nextEcFileError ||
+      ecFileError ||
       eoFileError ||
       nextConsentError ||
       (!ecFile && !eoFile)
     ) {
-      return;
-    }
-
-    if (ecMatInspect && ecMatMeta && !ecMatMeta.confirmed) {
-      setFormError("Confirm the Eyes Closed MAT metadata configuration before analyzing.");
-      return;
-    }
-    if (eoMatInspect && eoMatMeta && !eoMatMeta.confirmed) {
-      setFormError("Confirm the Eyes Open MAT metadata configuration before analyzing.");
       return;
     }
 
@@ -1149,14 +1113,7 @@ export function FirebaseEegUpload() {
           ? "Analyzing EEG, saving session to Firestore, generating AI explanation & PDF report…"
           : "Analyzing EEG recordings…",
       );
-      const analyzed = await requestPrediction(
-        apiBaseUrl,
-        ecFile,
-        eoFile,
-        saved,
-        ecMatMeta,
-        eoMatMeta,
-      );
+      const analyzed = await requestPrediction(apiBaseUrl, ecFile, eoFile, saved);
       setResult(analyzed);
       recordEegRun({ id: (analyzed.status === "scored" ? analyzed.prediction.analysisId : analyzed.analysisId) || crypto.randomUUID(),
         at: new Date().toISOString(), label: "EEG analysis", result: analyzed, saved: Boolean(saved) }, user?.uid);
@@ -1201,9 +1158,9 @@ export function FirebaseEegUpload() {
       {apiBaseUrl && serviceState === "unavailable" ? <Alert tone="warning" title="Analysis service is not ready"><p>The signal analysis service could not be reached. Your files have not been sent.</p><Button variant="outline" size="sm" onClick={() => { setServiceState("checking"); setHealthRetry(value => value + 1); }}>Retry service connection</Button></Alert> : null}
       {!apiBaseUrl ? (
         <Alert tone="warning" title="Analysis backend not configured">
-          Set <span className="font-mono">NEXT_PUBLIC_API_BASE_URL</span> to the
-          FastAPI backend URL, then restart the frontend. Example:{" "}
-          <span className="font-mono">http://localhost:8000</span>.
+          Set <span className="font-mono">NEXT_PUBLIC_API_URL</span> to the
+          FastAPI backend URL, then restart the frontend. Default:{" "}
+          <span className="font-mono">http://127.0.0.1:8000</span>.
         </Alert>
       ) : null}
 
@@ -1234,22 +1191,12 @@ export function FirebaseEegUpload() {
                 required={false}
                 file={ecFile}
                 error={ecFileError}
-                hint="Optional if uploading Eyes Open only. Supports EDF/EDF+, BDF, GDF, FIF, continuous SET or MAT."
+                hint="Optional if uploading Eyes Open only. Supports EDF/EDF+, BDF, GDF, FIF, continuous SET or MAT. MAT metadata is discovered automatically; self-describing exports only."
                 inputRef={ecInputRef}
                 disabled={submitting}
                 onChange={handleEcChange}
                 onClear={clearEcFile}
               />
-
-              {ecMatInspect && ecMatMeta ? (
-                <MatMetadataDialog
-                  title="Eyes Closed"
-                  defaultCondition="Eyes Closed"
-                  inspected={ecMatInspect}
-                  value={ecMatMeta}
-                  onChange={setEcMatMeta}
-                />
-              ) : null}
 
               <RecordingPicker
                 id="restEO-file"
@@ -1263,16 +1210,6 @@ export function FirebaseEegUpload() {
                 onChange={handleEoChange}
                 onClear={clearEoFile}
               />
-
-              {eoMatInspect && eoMatMeta ? (
-                <MatMetadataDialog
-                  title="Eyes Open"
-                  defaultCondition="Eyes Open"
-                  inspected={eoMatInspect}
-                  value={eoMatMeta}
-                  onChange={setEoMatMeta}
-                />
-              ) : null}
 
               <div className="space-y-1.5">
                 <label className="flex items-start gap-2.5 text-sm leading-6 text-ink-muted">
