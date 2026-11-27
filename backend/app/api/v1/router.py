@@ -6,6 +6,7 @@ from app.api.v1.chat import router as chat_router
 from app.api.v1.caregiver import router as caregiver_router
 from app.api.v1.data_rights import router as data_rights_router
 from app.api.v1.eeg import saved_router as eeg_saved_router
+from app.api.v1.eeg import batch_router as eeg_batch_router
 from app.api.v1.insights import router as insights_router
 from app.api.v1.integrations import router as integrations_router
 from app.api.v1.sessions import router as sessions_router
@@ -26,3 +27,4 @@ api_router.include_router(data_rights_router)
 api_router.include_router(caregiver_router)
 api_router.include_router(twin_journal_router)
 api_router.include_router(eeg_saved_router)
+api_router.include_router(eeg_batch_router)

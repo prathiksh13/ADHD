@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 from typing import Any
 from uuid import UUID
@@ -8,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from app.auth.dependencies import CurrentUser
+from app.auth.dependencies import CurrentUser, VerifiedIdentity
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.eeg.artifacts import ArtifactError, EegModel
@@ -39,6 +40,7 @@ from app.services.llama_explanation import generate_explanation
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["eeg"])
 saved_router = APIRouter(prefix="/subjects", tags=["eeg"])
+batch_router = APIRouter(prefix="/eeg", tags=["eeg"])
 
 _READ_CHUNK_BYTES = 1024 * 1024
 
@@ -161,6 +163,10 @@ async def predict(
     ec_metadata: str | None = Form(None),
     eo_metadata: str | None = Form(None),
 ) -> dict[str, Any]:
+    return await _predict(request, restEC_file, restEO_file, ec_metadata, eo_metadata)
+
+
+async def _predict(request, restEC_file, restEO_file, ec_metadata, eo_metadata, *, explain=True):
     if restEC_file is None and restEO_file is None:
         raise ApiError(
             422,
@@ -198,7 +204,8 @@ async def predict(
             ec_metadata=parsed_ec_meta,
             eo_metadata=parsed_eo_meta,
         )
-        result["explanation"] = generate_explanation(result, settings, allow_external=False)
+        if explain:
+            result["explanation"] = generate_explanation(result, settings, allow_external=False)
         return result
     except (EegFileError, EegValidationError, ValueError) as exc:
         reason = str(exc) or "The file could not be interpreted as an EEG recording."
@@ -218,6 +225,35 @@ async def predict(
             "eeg_inference_failed",
             "The EEG recording could not be analyzed.",
         ) from exc
+
+
+@batch_router.get("/batch-status")
+def batch_status(request: Request, identity: VerifiedIdentity):
+    result = health(request)
+    from pathlib import Path
+    settings = request.app.state.settings
+    digest = hashlib.sha256(json.dumps(result, sort_keys=True, default=str).encode())
+    for filename in ("best_graph_encoder.pt", "best_xgboost.json", "eeg_model_bundle.json"):
+        artifact = settings.eeg_model_dir / filename
+        if artifact.is_file():
+            digest.update(artifact.read_bytes())
+    for module in ("inference.py", "ingestion.py", "preprocessing.py", "harmonization.py", "features.py", "encoder.py", "artifacts.py", "formats.py", "schema.py"):
+        digest.update((Path(__file__).resolve().parents[2] / "eeg" / module).read_bytes())
+    return {**result, "pipeline_signature": digest.hexdigest()}
+
+
+@batch_router.post("/batch-predict")
+async def batch_predict(
+    request: Request,
+    identity: VerifiedIdentity,
+    restEC_file: UploadFile = File(...),
+    restEO_file: UploadFile = File(...),
+):
+    result = await _predict(request, restEC_file, restEO_file, None, None, explain=False)
+    return {key: result.get(key) for key in (
+        "status", "prediction", "probability", "threshold", "reason", "windows_analyzed",
+        "ec_eo_recording_used", "inference_mode", "validation_status",
+    )} | {"artifact_version": result.get("analysis", {}).get("artifact_version")}
 
 
 @saved_router.post("/{subject_id}/eeg-analyses")
