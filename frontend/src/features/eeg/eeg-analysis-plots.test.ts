@@ -9,6 +9,12 @@ const value = {
 };
 describe("transient EEG analysis plots", () => {
   it("accepts finite EEG data with a local PNG image", () => expect(readEegVisualizations([value])).toHaveLength(1));
+  it("restores historical numeric charts and plot images without raw signal samples", () => {
+    const { signal_preview, topomap_png_base64, ...stored } = value;
+    void signal_preview;
+    expect(readEegVisualizations([stored])).toHaveLength(1);
+    expect(readEegVisualizations([{ ...stored, topomap_png_base64, waveform_png_base64: topomap_png_base64 }])).toHaveLength(1);
+  });
   it("rejects malformed spectra, nonfinite power and remote image URLs", () => {
     expect(readEegVisualizations([{ ...value, spectrum_hz: [1] }])).toEqual([]);
     expect(readEegVisualizations([{ ...value, relative_band_power_percent: [NaN, 1, 2, 3, 4] }])).toEqual([]);

@@ -15,8 +15,8 @@ export function LoginForm() {
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (auth.user && ["signed-in", "profile-error", "account-error"].includes(auth.status)) router.replace("/participant");
-  }, [auth.user, auth.status, router]);
+    if (auth.user && auth.claimsStatus === "ready") router.replace("/participant");
+  }, [auth.user, auth.claimsStatus, router]);
   async function run(action: () => Promise<void>) {
     if (submitting.current) return;
     submitting.current = true; setBusy(true); setError(null); setMessage(null);

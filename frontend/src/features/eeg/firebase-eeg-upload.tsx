@@ -939,9 +939,8 @@ export function FirebaseEegUpload() {
   const restored = previousAnalyses.find((r) => r.id === new URLSearchParams(search).get("analysis"));
   const [hideRestored, setHideRestored] = useState(false);
   const resultRef = useRef<HTMLDivElement>(null);
-  const [saveToHistory, setSaveToHistory] = useState(true);
+  const saveToHistory = true;
   const [useAiExplanation, setUseAiExplanation] = useState(true);
-  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [processingStage, setProcessingStage] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [retryingPdf, setRetryingPdf] = useState(false);
@@ -1118,7 +1117,6 @@ export function FirebaseEegUpload() {
 
     setSubmitting(true);
     setResult(null);
-    setSaveNotice(null);
     setPdfError(null);
 
     try {
@@ -1135,14 +1133,15 @@ export function FirebaseEegUpload() {
             saved = { ...authTarget, clientRequestId };
           }
         } catch (consentErr) {
-          setSaveNotice(
+          throw new EegRequestError(
             consentErr instanceof Error
-              ? `Cloud saving failed (${consentErr.message}). Running transient analysis only.`
-              : "Could not initialize Firestore session saving. Running transient analysis only.",
+              ? "Session saving could not start: " + consentErr.message
+              : "Session saving could not start. Retry the connection before analyzing.",
           );
         }
-      } else if (!saveToHistory) {
-        setSaveNotice("Cloud saving is disabled for this upload, so this result is not saved in Session History.");
+        if (!saved) throw new EegRequestError("Sign in and connect the backend to save this analysis.");
+      } else {
+        throw new EegRequestError("Sign in to save your prediction and report.");
       }
 
       setProcessingStage(
@@ -1290,7 +1289,7 @@ export function FirebaseEegUpload() {
                     className="mt-1 size-4 shrink-0 rounded border-line-strong accent-brand-700"
                   />
                   <span>
-                    I confirm I have permission to analyze these files and
+                    I agree to save the analysis and report to my account, confirm I have permission to analyze these files and
                     confirm the recording conditions selected above.
                   </span>
                 </label>
@@ -1302,19 +1301,7 @@ export function FirebaseEegUpload() {
               <div className="space-y-3 border-t border-line pt-5">
                 {user ? (
                   <div className="space-y-2 rounded-lg border border-line bg-slate-50/70 p-3 text-sm text-ink-muted">
-                    <label className="flex items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        checked={saveToHistory}
-                        onChange={(e) => setSaveToHistory(e.target.checked)}
-                        disabled={submitting}
-                        className="mt-1 size-4 shrink-0 rounded border-line-strong accent-brand-700"
-                      />
-                      <span>
-                        Save this EEG analysis, explanation, and PDF report to Session History (Firestore).
-                        Raw EEG files and signal arrays are never stored.
-                      </span>
-                    </label>
+                    <p>Each completed prediction, explanation and PDF report is saved to Session History. Raw EEG files and signal arrays remain transient.</p>
                     <label className="flex items-start gap-2.5">
                       <input
                         type="checkbox"
@@ -1337,7 +1324,7 @@ export function FirebaseEegUpload() {
                 ) : null}
 
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <Button type="submit" disabled={submitting || !apiBaseUrl || serviceState !== "ready"}>
+                  <Button type="submit" disabled={submitting || eegBackend.loading || !apiBaseUrl || serviceState !== "ready"}>
                     {submitting ? (
                       <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
                     ) : (
@@ -1486,8 +1473,8 @@ export function FirebaseEegUpload() {
                   >
                     {downloadingPdf ? "Preparing PDF…" : "Download Full Report"}
                   </Button>
-                  <ButtonLink href="/participant/sessions" variant="outline" size="sm">
-                    Open Session History
+                  <ButtonLink href={"/participant/sessions/" + activeAnalysisId} variant="outline" size="sm">
+                    View saved session
                   </ButtonLink>
                 </div>
                 {pdfError ? (
@@ -1500,9 +1487,9 @@ export function FirebaseEegUpload() {
 
             return (
               <>
-                {saveNotice ? (
-                  <Alert tone="warning" title="Session not saved to Firestore">
-                    {saveNotice}
+                {!activeAnalysisId ? (
+                  <Alert tone="warning" title="Earlier unsaved result">
+                    This analysis has no saved session. Upload the recording again to create its session record and downloadable report.
                   </Alert>
                 ) : null}
                 {result.status === "unscored" ? (
@@ -1632,8 +1619,6 @@ export function FirebaseEegUpload() {
                       </Card>
                     ) : null}
 
-                    {/* 9. Bottom Report Download Section */}
-                    {reportBanner}
                   </div>
                 )}
               </>

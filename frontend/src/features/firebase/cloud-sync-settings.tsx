@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ActivitySavingStatus } from "./firebase-activity-records";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useFirebaseAuth } from "@/features/auth/firebase-auth-provider";
@@ -42,6 +43,7 @@ export function CloudSyncSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <ActivitySavingStatus />
         <label className="flex items-start gap-3 rounded-lg border border-line p-4 text-sm leading-6 text-ink-muted">
           <input
             type="checkbox"

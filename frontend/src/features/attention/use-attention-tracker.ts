@@ -325,6 +325,9 @@ export function useAttentionTracker(): AttentionTracker {
 
             const next = engineRef.current?.ingest(frame);
             if (next) {
+              if (next.alertStage < 2 && previousAlertStageRef.current === 2) {
+                chimeRef.current?.stop();
+              }
               if (
                 next.alertStage === 2 &&
                 previousAlertStageRef.current < 2

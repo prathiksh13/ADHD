@@ -213,8 +213,7 @@ export function AttentionTrackerPanel({
               {tracker.metrics.alertStage === 2 ? (
                 <p className="flex items-start gap-2 rounded-lg border border-demo-line bg-demo-soft px-3 py-2 text-xs leading-5 text-demo">
                   <Volume2 aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                  A soft 440 Hz chime played. Audio cues pause for 10 seconds
-                  before another chime can play.
+                  Distraction buzzer triggered. Audio alerts have a 10-second cooldown.
                 </p>
               ) : null}
 

@@ -1,18 +1,19 @@
 """Persistence for EEG analyses, AI explanations, and downloadable PDF reports.
 
-Only server-derived values are stored. Raw recordings and uploaded files remain
-transient. Scalp-map images and signal previews are dropped from Firestore
-documents so they remain compact, while numeric frequency data is preserved so
-charts and PDF reports can always be rebuilt or retried.
+Only server-derived values are stored. Raw recordings and sample arrays remain
+transient. Numeric results stay in the analysis document, with rendered scalp
+and waveform images in private plot documents for reopening and PDF generation.
 """
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from app.core.config import Settings
 from app.core.errors import ApiError
@@ -29,8 +30,52 @@ from app.services.report_pdf import render_structured_pdf
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_STORED_RESULT_BYTES = 700_000
+
+
+def _plot_assets(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """Persist rendered plots separately from numeric results and raw samples."""
+    from PIL import Image
+
+    assets = []
+    for item in result.get("visualizations") or []:
+        if not isinstance(item, dict):
+            continue
+        images = []
+        topomap = item.get("topomap_png_base64")
+        if isinstance(topomap, str) and topomap:
+            images.append(("topomap_png_base64", base64.b64decode(topomap)))
+        waveform = render_waveform_chart([item])
+        if waveform:
+            images.append(("waveform_png_base64", waveform["bytes"]))
+        for kind, image in images:
+            if len(image) > 900_000:
+                with Image.open(io.BytesIO(image)) as source:
+                    source.thumbnail((1400, 800))
+                    output = io.BytesIO()
+                    source.save(output, format="PNG", optimize=True)
+                    image = output.getvalue()
+            if len(image) > 900_000:
+                raise ValueError("A rendered EEG plot exceeds the Firestore document limit.")
+            assets.append({"condition": item.get("condition"), "kind": kind, "png_bytes": image})
+    return assets
+
+
+def _restore_plots(repository: Repository, subject_id: UUID, analysis_id: str, record: dict[str, Any]) -> dict[str, Any]:
+    assets = repository.list(path("subjects", subject_id, "eegAnalyses", analysis_id, "plots"))
+    if not assets:
+        return record
+    images: dict[str, dict[str, str]] = {}
+    for asset in assets:
+        images.setdefault(asset["condition"], {})[asset["kind"]] = base64.b64encode(asset["png_bytes"]).decode("ascii")
+    result = dict(record.get("result") or {})
+    result["visualizations"] = [
+        {**item, **images.get(item.get("condition"), {})}
+        for item in result.get("visualizations") or []
+        if isinstance(item, dict)
+    ]
+    return {**record, "result": result}
 
 
 def _as_datetime(value: Any) -> datetime:
@@ -77,8 +122,8 @@ def compact_result(result: dict[str, Any]) -> dict[str, Any]:
         compact.pop("visualizations", None)
         compact.pop("biomarker_breakdown", None)
     compact["storage_note"] = (
-        "Scalp-map images and signal previews are not persisted; numeric frequency "
-        "data and aggregate metrics are stored."
+        "Numeric frequency data and aggregate metrics are stored. Rendered plots "
+        "are saved separately. Raw EEG recordings and sample arrays are not stored."
         if compact.get("visualizations") is not None
         else "Only aggregate metrics are persisted for this analysis."
     )
@@ -280,9 +325,16 @@ def build_report_document(
             charts.append(chart)
 
     chart_images: list[dict[str, Any]] = []
-    waveform_img = render_waveform_chart(visualizations)
-    if waveform_img:
-        chart_images.append(waveform_img)
+    for item in visualizations:
+        waveform_img = render_waveform_chart([item])
+        if waveform_img:
+            chart_images.append(waveform_img)
+        elif item.get("waveform_png_base64"):
+            chart_images.append({
+                "bytes": base64.b64decode(item["waveform_png_base64"]),
+                "caption": str(item.get("condition", "Recording")) + ": EEG signal waveform.",
+                "max_height": 180.0,
+            })
     chart_images.extend(decode_topomap_images(visualizations))
     psd_img = render_psd_chart(visualizations)
     if psd_img:
@@ -377,8 +429,9 @@ def _storage_bucket(settings: Settings):
         return None
     try:
         from firebase_admin import storage as fb_storage
-
-        return fb_storage.bucket(bucket_name)
+        from app.auth.firebase import _get_firebase_app
+        app = _get_firebase_app(settings.firebase_project_id, settings.google_application_credentials)
+        return fb_storage.bucket(bucket_name, app=app)
     except Exception as exc:
         logger.warning("firebase_storage_unavailable error_type=%s", type(exc).__name__)
         return None
@@ -466,7 +519,19 @@ def create_initial_record(
         ec_filename=ec_filename,
         eo_filename=eo_filename,
     )
-    repository.set(path("subjects", subject_id, "eegAnalyses", analysis_id), record)
+    try:
+        assets = _plot_assets(result)
+        record["plot_status"] = "ready"
+    except Exception as exc:
+        logger.warning("eeg_plot_generation_failed error_type=%s", type(exc).__name__)
+        assets = []
+        record["plot_status"] = "failed"
+        record["plot_error"] = "Some rendered plots could not be saved. Prediction measurements remain available."
+    def persist(tx):
+        tx.set(path("subjects", subject_id, "eegAnalyses", analysis_id), record)
+        for index, asset in enumerate(assets):
+            tx.set(path("subjects", subject_id, "eegAnalyses", analysis_id, "plots", str(index)), asset)
+    repository.run_transaction(persist)
     return record, False
 
 
@@ -500,7 +565,9 @@ def generate_and_store_report(
         raise ApiError(404, "eeg_analysis_not_found", "The EEG analysis was not found.")
     record = dict(doc)
     record["analysis_id"] = doc.id
-    report_id = str(record.get("report_id") or uuid4())
+    if live_result is None:
+        record = _restore_plots(repository, subject_id, analysis_id, record)
+    report_id = str(record.get("report_id") or uuid5(NAMESPACE_URL, "attune-eeg-report:" + str(subject_id) + ":" + analysis_id))
     now = datetime.now(UTC)
     filename = f"attune-eeg-{analysis_id[:8]}.pdf"
     try:
@@ -616,11 +683,12 @@ def get_record(
 ) -> dict[str, Any]:
     document = repository.get(path("subjects", subject_id, "eegAnalyses", analysis_id))
     record = _stored_record(document, settings)
+    record = _restore_plots(repository, subject_id, analysis_id, record)
     record["createdAt"] = record.get("created_at")
     return record
 
 
-def list_records(repository: Repository, subject_id: UUID, limit: int = 50) -> dict[str, Any]:
+def list_records(repository: Repository, subject_id: UUID, limit: int | None = None) -> dict[str, Any]:
     documents = repository.list(
         path("subjects", subject_id, "eegAnalyses"), order_by=("created_at", "desc"), limit=limit
     )
@@ -687,6 +755,7 @@ def delete_record(
     if document is None:
         raise ApiError(404, "eeg_analysis_not_found", "The EEG analysis was not found.")
     report_id = document.get("report_id")
+    repository.delete_collection(path("subjects", subject_id, "eegAnalyses", analysis_id, "plots"))
     repository.delete(path("subjects", subject_id, "eegAnalyses", analysis_id))
     report_deleted = False
     if report_id:

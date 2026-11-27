@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CloudSyncSettings } from "@/features/firebase/cloud-sync-settings";
+import { useFirebaseActivityRecords } from "@/features/firebase/firebase-activity-records";
 import { useFirebaseAuth } from "@/features/auth/firebase-auth-provider";
 import { useActivitySessions } from "@/features/activities/activity-session-store";
 import { ReminderBanner } from "@/features/settings/reminder-banner";
@@ -41,6 +42,9 @@ function AccountMetric({
 export function FirebaseParticipantDashboard() {
   const { account, signOutUser } = useFirebaseAuth();
   const { cptRuns, persistenceMessage, persistenceStatus, persistenceTarget } = useActivitySessions();
+  const activityRecords = useFirebaseActivityRecords();
+  const records = activityRecords?.records ?? [];
+  const recordsLoading = activityRecords?.loading ?? false;
   const toBackend = persistenceTarget === "backend";
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -49,8 +53,30 @@ export function FirebaseParticipantDashboard() {
     return null;
   }
 
-  const latestRun = cptRuns[0] ?? null;
-  const persistedRunCount = account.activityRuns.length;
+  const cptRecords = records.filter((record) => record.activityId === "cpt");
+  const scoredCptRecords = cptRecords.filter((record) => record.mode === "scored");
+  const latestCptRecord = cptRecords[0] ?? null;
+  const latestCptRun = cptRuns.find((run) => run.mode === "scored") ?? null;
+  const persistedRunCount = recordsLoading
+    ? account.activityRuns.length
+    : records.length > 0
+      ? scoredCptRecords.length
+      : account.activityRuns.length;
+  const cptSessionCount = recordsLoading
+    ? account.appSessions.length
+    : records.length > 0
+      ? cptRecords.length
+      : account.appSessions.length;
+  const latestRunValue = latestCptRecord
+    ? latestCptRecord.cells[0] ?? "—"
+    : latestCptRun
+      ? `${latestCptRun.trialCount} trials`
+      : "—";
+  const latestRunDetail = latestCptRecord
+    ? `${latestCptRecord.mode} · ${formatDateTime(latestCptRecord.at)} UTC`
+    : latestCptRun
+      ? `${latestCptRun.accuracyPercent ?? "—"}% accuracy; CPT activity result.`
+      : "Complete a scored CPT run to see a summary.";
   const syncLabel = account.profile.cloudSyncEnabled ? "Enabled" : "Off";
 
   return (
@@ -128,23 +154,19 @@ export function FirebaseParticipantDashboard() {
           icon={ListChecks}
           label="Saved CPT summaries"
           value={String(persistedRunCount)}
-          detail="Only summaries saved with cloud sync enabled."
+          detail="Only scored CPT summaries saved with cloud sync enabled."
         />
         <AccountMetric
           icon={Database}
           label="Saved CPT sessions"
-          value={String(account.appSessions.length)}
-          detail="CPT workflow metadata only; no EEG files."
+          value={String(cptSessionCount)}
+          detail="All saved CPT runs, including practice; no EEG files."
         />
         <AccountMetric
           icon={Target}
           label="Latest available run"
-          value={latestRun ? `${latestRun.trialCount} trials` : "—"}
-          detail={
-            latestRun
-              ? `${latestRun.accuracyPercent ?? "—"}% accuracy; CPT activity result.`
-              : "Complete a scored CPT run to see a summary."
-          }
+          value={latestRunValue}
+          detail={latestRunDetail}
         />
       </dl>
 

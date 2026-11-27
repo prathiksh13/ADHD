@@ -1,0 +1,120 @@
+[
+  {
+    "id": "nimh-adhd",
+    "org": "NIMH",
+    "url": "https://www.nimh.nih.gov/health/topics/attention-deficit-hyperactivity-disorder-adhd",
+    "kind": "html"
+  },
+  {
+    "id": "nimh-adult",
+    "org": "NIMH",
+    "url": "https://www.nimh.nih.gov/health/publications/adhd-what-you-need-to-know",
+    "kind": "html"
+  },
+  {
+    "id": "cdc-about",
+    "org": "CDC",
+    "url": "https://www.cdc.gov/adhd/about/index.html",
+    "kind": "html"
+  },
+  {
+    "id": "cdc-symptoms",
+    "org": "CDC",
+    "url": "https://www.cdc.gov/adhd/signs-symptoms/index.html",
+    "kind": "html"
+  },
+  {
+    "id": "cdc-diagnosis",
+    "org": "CDC",
+    "url": "https://www.cdc.gov/adhd/diagnosis/index.html",
+    "kind": "html"
+  },
+  {
+    "id": "cdc-treatment",
+    "topics": "management medication medicine behavioral strategies therapy treatment",
+    "org": "CDC",
+    "url": "https://www.cdc.gov/adhd/treatment/index.html",
+    "kind": "html"
+  },
+  {
+    "id": "cdc-school",
+    "topics": "school classroom education accommodation accommodations students learning support",
+    "org": "CDC",
+    "url": "https://www.cdc.gov/adhd/treatment/classroom.html",
+    "kind": "html"
+  },
+  {
+    "id": "cdc-parent",
+    "topics": "parents parenting children behavior behaviour training",
+    "org": "CDC",
+    "url": "https://www.cdc.gov/adhd/treatment/behavior-therapy.html",
+    "kind": "html"
+  },
+  {
+    "id": "cdc-adults",
+    "topics": "adult adults workplace work organization executive function",
+    "org": "CDC",
+    "url": "https://www.cdc.gov/adhd/about/adhd-in-adults.html",
+    "kind": "html"
+  },
+  {
+    "id": "medline-adhd",
+    "org": "MedlinePlus, National Library of Medicine",
+    "url": "https://medlineplus.gov/attentiondeficithyperactivitydisorder.html",
+    "kind": "medline",
+    "feed": "https://wsearch.nlm.nih.gov/ws/query?db=healthTopics&term=ADHD&retmax=5"
+  },
+  {
+    "id": "medline-screening",
+    "org": "MedlinePlus, National Library of Medicine",
+    "url": "https://medlineplus.gov/lab-tests/adhd-screening/",
+    "kind": "html"
+  },
+  {
+    "id": "nhs-adults",
+    "org": "NHS",
+    "url": "https://www.nhs.uk/conditions/adhd-adults/",
+    "kind": "html",
+    "max_age_days": 7
+  },
+  {
+    "id": "nhs-children",
+    "org": "NHS",
+    "url": "https://www.nhs.uk/conditions/adhd-children-teenagers/",
+    "kind": "html",
+    "max_age_days": 7
+  },
+  {
+    "id": "pmc-7477352",
+    "topics": "EEG electroencephalography brain waves frequency bands delta theta alpha beta gamma diagnosis research",
+    "org": "PubMed Central",
+    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7477352/",
+    "kind": "pmc",
+    "feed": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC7477352/fullTextXML"
+  },
+  {
+    "id": "pmc-11099285",
+    "org": "PubMed Central",
+    "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11099285/",
+    "kind": "pmc",
+    "feed": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC11099285/fullTextXML"
+  },
+  {
+    "id": "nice",
+    "org": "NICE",
+    "url": "https://www.nice.org.uk/guidance/ng87",
+    "kind": "permission"
+  },
+  {
+    "id": "who",
+    "org": "WHO",
+    "url": "https://www.who.int/news-room/fact-sheets/detail/mental-disorders",
+    "kind": "permission"
+  },
+  {
+    "id": "chadd",
+    "org": "CHADD",
+    "url": "https://chadd.org/for-adults/workplace-issues/",
+    "kind": "permission"
+  }
+]

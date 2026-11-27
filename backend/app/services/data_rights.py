@@ -187,6 +187,7 @@ def export_subject_data(
         bundle["eegReports"] = eeg_reports
         bundle["reports"] = reports
     if scope == "all":
+        bundle["chatConversations"] = [_record(item) for item in repository.list(path("backendUsers", user.id, "conversations"))]
         twin_current = repository.get(path("subjects", sid, "digitalTwin", "current"))
         bundle["digitalTwin"] = {
             "current": _record(twin_current) if twin_current else None,
@@ -236,6 +237,10 @@ def erase_subject_data(repository: Repository, subject: Document, user) -> dict[
     deleted = {
         name: repository.delete_collection(path("subjects", sid, name)) for name in ERASED_SUBJECT_COLLECTIONS
     }
+
+    # Revoke the chat grant first so an in-flight generation cannot recreate erased history.
+    repository.delete(path("backendUsers", user.id, "preferences", "attuneAI"))
+    deleted["chatConversations"] = repository.delete_collection(path("backendUsers", user.id, "conversations"))
 
     # 3. Session retry records live in a top-level collection keyed by a hash.
     retry_records = repository.list("sessionIdempotency", filters=(("subject_id", "==", sid),))

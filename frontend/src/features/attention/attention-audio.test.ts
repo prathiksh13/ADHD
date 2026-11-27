@@ -2,31 +2,33 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AttentionChime } from "./attention-audio";
 
 afterEach(() => vi.unstubAllGlobals());
-it("unlocks a soft two-tone cue and immediately stops both scheduled voices", async () => {
-  const voices: { frequency: { setValueAtTime: ReturnType<typeof vi.fn> }; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }[] = [];
-  const envelopes: ReturnType<typeof vi.fn>[] = [];
+it("preloads the digital buzzer once, plays at the selected volume and stops on recovery", async () => {
+  const bytes = new ArrayBuffer(8);
+  const buffer = {};
+  const fetchAsset = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => bytes });
+  vi.stubGlobal("fetch", fetchAsset);
+  const source = { buffer: null, connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn() };
+  const gain = { gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() };
   const context = {
     state: "suspended", currentTime: 10, destination: {},
     resume: vi.fn(async () => { context.state = "running"; }), close: vi.fn(),
-    createOscillator: () => {
-      const voice = { frequency: { setValueAtTime: vi.fn() }, start: vi.fn(), stop: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), onended: null };
-      voices.push(voice); return voice;
-    },
-    createGain: () => {
-      const ramp = vi.fn(); envelopes.push(ramp);
-      return { gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: ramp }, connect: vi.fn(), disconnect: vi.fn() };
-    },
+    decodeAudioData: vi.fn().mockResolvedValue(buffer),
+    createBufferSource: () => source,
+    createGain: () => gain,
   };
   vi.stubGlobal("AudioContext", class { constructor() { return context; } });
   const chime = new AttentionChime();
-  await chime.play(); expect(voices).toHaveLength(0);
+  await chime.play(); expect(source.start).not.toHaveBeenCalled();
   await chime.prime(); expect(context.resume).toHaveBeenCalledOnce(); expect(chime.ready).toBe(true);
   chime.setOptions({ volume: 0.25, preset: "chime" });
   await chime.play();
-  expect(voices[0].frequency.setValueAtTime).toHaveBeenCalledWith(440, 10);
-  expect(voices[1].frequency.setValueAtTime).toHaveBeenCalledWith(554, 10.23);
-  expect(envelopes[0]).toHaveBeenCalledWith(.06, 10.025);
+  expect(fetchAsset).toHaveBeenCalledExactlyOnceWith("/audio/distraction-buzzer.wav");
+  expect(context.decodeAudioData).toHaveBeenCalledWith(bytes);
+  expect(source.buffer).toBe(buffer);
+  expect(gain.gain.value).toBe(0.25);
+  expect(source.start).toHaveBeenCalledOnce();
   chime.stop();
-  voices.forEach((voice) => expect(voice.stop).toHaveBeenCalledTimes(2));
+  expect(source.stop).toHaveBeenCalledOnce();
+  expect(chime.isPlaying).toBe(false);
   await chime.close(); expect(context.close).toHaveBeenCalledOnce(); expect(chime.ready).toBe(false);
 });

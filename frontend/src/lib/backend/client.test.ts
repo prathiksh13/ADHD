@@ -1,10 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiClientError, ApiError } from "@/lib/api-client";
-import { AuthTokenUnavailableError, createBackendClient } from "@/lib/backend/client";
+import { AuthTokenUnavailableError, createBackendClient, withBearerToken } from "@/lib/backend/client";
 import { MonitorEngine } from "@/features/attention/monitor-engine";
 
 const BASE = "https://api.example.test";
+
+it("refreshes the token on chatbot SSE requests while preserving the body and cancellation signal", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(new Response("event: done\ndata: {}\n\n", { headers: { "Content-Type": "text/event-stream" } }));
+  const token = vi.fn(async (force: boolean) => force ? "fresh-token" : "expired-token");
+  const signal = new AbortController().signal;
+  const body = JSON.stringify({ question: "Synthetic question", save: false });
+  const response = await withBearerToken(fetcher as typeof fetch, token)(BASE + "/api/v1/chat/stream", {
+    method: "POST", body, signal, headers: { "Content-Type": "application/json" },
+  });
+  expect(response.status).toBe(200);
+  expect(new Headers(fetcher.mock.calls[1][1].headers).get("Authorization")).toBe("Bearer fresh-token");
+  expect(fetcher.mock.calls[1][1]).toMatchObject({ body, signal, method: "POST" });
+  expect(token.mock.calls.map(([force]) => force)).toEqual([false, true]);
+});
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

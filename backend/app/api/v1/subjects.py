@@ -70,11 +70,14 @@ def create_subject(
 @router.get("", response_model=SubjectList)
 def list_subjects(current_user: CurrentUser, repository: Repository = Depends(get_repository)):
     if current_user.role == "participant":
-        subjects = repository.list(
-            "subjects",
-            filters=(("owner_user_id", "==", str(current_user.id)), ("is_active", "==", True)),
-            order_by=("created_at", "desc"),
-        )
+        subjects = [
+            subject
+            for subject in repository.list(
+                "subjects", filters=(("owner_user_id", "==", str(current_user.id)),)
+            )
+            if subject.get("is_active", True)
+        ]
+        subjects.sort(key=lambda subject: subject.get("created_at"), reverse=True)
     elif current_user.role == "caregiver":
         subjects = []
         index_records = repository.list(

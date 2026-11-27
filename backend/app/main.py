@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from functools import partial
 from contextlib import asynccontextmanager
 from time import perf_counter
 from uuid import uuid4
@@ -39,7 +40,7 @@ def create_app(
     settings = settings or get_settings()
     configure_logging(settings.log_level)
     store = repository or FirestoreRepository.from_default_credentials(
-        settings.firebase_project_id, settings.firestore_database_id
+        settings.firebase_project_id, settings.firestore_database_id, settings.google_application_credentials
     )
 
     @asynccontextmanager
@@ -70,7 +71,7 @@ def create_app(
     app.state.catalog_initialized = False
     app.state.eeg_model = None
     app.state.metrics = Metrics()
-    app.state.token_verifier = token_verifier or verify_firebase_id_token
+    app.state.token_verifier = token_verifier or partial(verify_firebase_id_token, credential_path=settings.google_application_credentials)
 
     app.add_middleware(
         CORSMiddleware,

@@ -80,6 +80,11 @@ async def send_ai_buddy_message(
             "The AI Buddy provider is not configured; no message was sent.",
         )
 
+    if payload.subject_id is None and payload.session_id is None:
+        from app.rag.chat import Question, generate
+        async for event, data in generate(settings, Question(question=payload.message), []):
+            if event == "done":
+                return {**data, "reply": data["answer"], "provider": "groq" if data["model"] else None}
     subject_id: UUID | None = payload.subject_id
     if payload.session_id is not None:
         session = get_session(repository, current_user, payload.session_id)

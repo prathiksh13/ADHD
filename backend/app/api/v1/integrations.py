@@ -28,7 +28,7 @@ def capabilities(request: Request) -> dict:
             "reason": "consent_policy_and_supported_feature_extractor_not_configured",
         },
         "aiBuddy": {
-            "available": False,
-            "reason": "approved_llm_provider_not_configured",
+            "available": (settings.rag_directory / "active.json").is_file(),
+            "reason": None if (settings.rag_directory / "active.json").is_file() else "knowledge_index_unavailable",
         },
     }

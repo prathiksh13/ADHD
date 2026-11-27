@@ -1,6 +1,22 @@
 from app.repositories.firestore import path
 from tests.test_eeg import fake_bdf, fake_eeg_model, synthetic_raw
 from tests.test_sessions_and_analytics import _create_subject
+from uuid import uuid4
+from app.services.eeg_records import create_initial_record
+
+
+def test_plot_failure_preserves_prediction(repository, monkeypatch):
+    def fail_plots(_):
+        raise ValueError("Synthetic rendering failure")
+    monkeypatch.setattr("app.services.eeg_records._plot_assets", fail_plots)
+    sid = uuid4()
+    record, _ = create_initial_record(repository, sid, {
+        "status": "Scored", "prediction": "ADHD", "probability": 0.7,
+        "threshold": 0.5, "analysis": {"recordings": []},
+    })
+    saved = repository.get(path("subjects", sid, "eegAnalyses", record["analysis_id"]))
+    assert saved["probability"] == 0.7
+    assert saved["plot_status"] == "failed"
 
 
 def test_saved_eeg_is_owner_scoped_and_excludes_signal_samples(test_app, participant_headers, monkeypatch):
@@ -41,6 +57,10 @@ def test_saved_eeg_is_owner_scoped_and_excludes_signal_samples(test_app, partici
     assert detail.status_code == 200
     assert detail.json()["analysis_id"] == body["analysis_id"]
     assert detail.json()["explanation"]["provider"] == "deterministic"
+    saved_plots = detail.json()["result"]["visualizations"]
+    assert saved_plots[0]["topomap_png_base64"].startswith("iVBOR")
+    assert saved_plots[0]["waveform_png_base64"].startswith("iVBOR")
+    assert all("signal_preview" not in plot for plot in saved_plots)
     pdf_resp = client.get(f"{url}/{body['analysis_id']}/report.pdf", headers=participant_headers)
     assert pdf_resp.status_code == 200
     assert pdf_resp.headers["content-type"] == "application/pdf"
@@ -70,6 +90,7 @@ def test_saved_eeg_is_owner_scoped_and_excludes_signal_samples(test_app, partici
     assert deleted.json()["report_deleted"] is True
     assert client.get(f"{url}/{body['analysis_id']}", headers=participant_headers).status_code == 404
     assert app.state.repository.get(path("subjects", sid, "eegReports", report_id)) is None
+    assert app.state.repository.list(path("subjects", sid, "eegAnalyses", body["analysis_id"], "plots")) == []
     assert client.get(url, headers=participant_headers).json()["items"] == []
 
     # Re-create an analysis so erasure can be verified too.

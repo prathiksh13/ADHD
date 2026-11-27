@@ -1,12 +1,12 @@
 "use client";
 
-import { ArrowLeft, CircleSlash2, Database } from "lucide-react";
+import { ArrowLeft, Database } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/empty-state";
+import { EegSessionHistory } from "@/features/eeg/eeg-session-history";
 import { useFirebaseAuth } from "@/features/auth/firebase-auth-provider";
 import { formatDateTime } from "@/lib/utils";
 
@@ -17,35 +17,7 @@ export function FirebaseSessionDetail({ sessionId }: { sessionId: string }) {
   );
 
   if (!session) {
-    return (
-      <div className="space-y-6">
-        <PageHeader
-          eyebrow="Participant workspace"
-          title="Application session unavailable"
-          description="No saved CPT application-session metadata matches this identifier."
-          actions={
-            <ButtonLink href="/participant/sessions" variant="outline">
-              <ArrowLeft aria-hidden="true" className="size-4" />
-              Account sessions
-            </ButtonLink>
-          }
-        />
-        <Card>
-          <CardContent className="py-6">
-            <EmptyState
-              icon={CircleSlash2}
-              title="Session not found in this account"
-              description="This view only reads records owned by the signed-in Firebase UID. Only your own saved records are shown."
-              action={
-                <ButtonLink href="/participant/sessions">
-                  Back to account sessions
-                </ButtonLink>
-              }
-            />
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return <EegSessionHistory key={sessionId} initialAnalysisId={sessionId}/>;
   }
 
   return (

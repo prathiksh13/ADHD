@@ -240,7 +240,8 @@ async def save_prediction(
     settings: Settings = request.app.state.settings
 
     # 1. Save EEG session immediately after successful analysis (with duplicate prevention).
-    initial_record, deduplicated = create_initial_record(
+    initial_record, deduplicated = await run_in_threadpool(
+        create_initial_record,
         repository,
         subject_id,
         result,

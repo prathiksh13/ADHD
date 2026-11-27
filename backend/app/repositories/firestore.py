@@ -148,7 +148,7 @@ class FirestoreRepository:
 
     @classmethod
     def from_default_credentials(
-        cls, project_id: str | None, database_id: str = "(default)"
+        cls, project_id: str | None, database_id: str = "(default)", credential_path=None
     ) -> FirestoreRepository | None:
         if not project_id:
             return None
@@ -170,15 +170,9 @@ class FirestoreRepository:
                 logger.warning("firestore_emulator_initialization_failed error_type=%s", type(exc).__name__)
                 return None
         try:
-            import firebase_admin
             from firebase_admin import firestore
-
-            try:
-                app = firebase_admin.get_app("attune-backend")
-                if app.project_id and app.project_id != project_id:
-                    raise ValueError("Firebase Admin app targets a different project.")
-            except ValueError:
-                app = firebase_admin.initialize_app(options={"projectId": project_id}, name="attune-backend")
+            from app.auth.firebase import _get_firebase_app
+            app = _get_firebase_app(project_id, credential_path)
             return cls(firestore.client(app=app, database_id=database_id))
         except Exception as exc:
             logger.warning("firestore_initialization_failed error_type=%s", type(exc).__name__)
@@ -293,7 +287,7 @@ class FirestoreRepository:
 
     def check(self) -> bool:
         try:
-            self.client.document("_health/readiness").get()
+            self.client.document("_health/readiness").get(timeout=5, retry=None)
             return True
         except Exception as exc:
             raise _storage_error(exc) from exc

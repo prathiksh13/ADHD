@@ -11,6 +11,7 @@ export interface EegBackendState {
   client: BackendClient | null;
   apiBaseUrl: string | null;
   subjectId: string | null;
+  subjectIds: string[];
   loading: boolean;
   error: string | null;
   researchConsentGranted: boolean;
@@ -40,6 +41,7 @@ export function useEegBackend(): EegBackendState {
   );
 
   const [resolvedSubjectId, setResolvedSubjectId] = useState<string | null>(null);
+  const [subjectIds, setSubjectIds] = useState<string[]>([]);
   const [researchConsentGranted, setResearchConsentGranted] = useState(false);
   const [aiConsentGranted, setAiConsentGranted] = useState(false);
   const [loadedUid, setLoadedUid] = useState<string | null>(null);
@@ -53,11 +55,10 @@ export function useEegBackend(): EegBackendState {
     if (!client || !user) return;
     try {
       let sid = syncSubjectId;
-      if (!sid) {
-        const subjects = await client.listSubjects();
-        sid = subjects.items[0]?.id ?? null;
-        setResolvedSubjectId(sid);
-      }
+      const subjects = await client.listSubjects();
+      setSubjectIds(subjects.items.map(item => item.id));
+      sid ??= subjects.items[0]?.id ?? null;
+      setResolvedSubjectId(sid);
       if (sid) {
         const consents = await client.listConsents(sid);
         const activeScopes = new Set(
@@ -87,12 +88,11 @@ export function useEegBackend(): EegBackendState {
     void (async () => {
       try {
         let sid = syncSubjectId;
-        if (!sid) {
-          const subjects = await client.listSubjects();
-          sid = subjects.items[0]?.id ?? null;
-          if (!active) return;
-          setResolvedSubjectId(sid);
-        }
+        const subjects = await client.listSubjects();
+        if (!active) return;
+        setSubjectIds(subjects.items.map(item => item.id));
+        sid ??= subjects.items[0]?.id ?? null;
+        setResolvedSubjectId(sid);
         if (sid) {
           const consents = await client.listConsents(sid);
           if (!active) return;
@@ -170,6 +170,7 @@ export function useEegBackend(): EegBackendState {
     client,
     apiBaseUrl,
     subjectId,
+    subjectIds,
     loading,
     error,
     researchConsentGranted: researchConsentGranted || syncConsentGranted,

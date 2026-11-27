@@ -11,7 +11,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { CptRunSummary } from "@/types";
 
-const Context = createContext<{ records: FirebaseActivityRecord[]; loading: boolean } | null>(null);
+const Context = createContext<{ records: FirebaseActivityRecord[]; loading: boolean; error: string | null; pending: number; retry: () => void } | null>(null);
 export function useFirebaseActivityRecords() { return useContext(Context); }
 
 export function cptRecord(run: CptRunSummary): FirebaseActivityRecord {
@@ -37,45 +37,13 @@ function CompletedRuns({ enqueue }: { enqueue: (records: FirebaseActivityRecord[
   return null;
 }
 
-function SavingControls({
-  enabled, busy, pending, error, onToggle, onRetry,
-}: {
-  enabled: boolean;
-  busy: boolean;
-  pending: number;
-  error: string | null;
-  onToggle: () => void;
-  onRetry: () => void;
-}) {
-  const { retryUnsyncedRuns } = useActivitySessions();
-  return (
-    <div className="mb-5 rounded-xl border border-line bg-surface p-4" aria-label="Firebase activity saving">
-      <p className="text-sm text-ink">{enabled ? pending ? `${pending} activity result(s) waiting to save to Firebase.` : "Activity results save directly to your Firebase account." : "Cloud saving is off. Enable it to save trial and scored activity summaries to your Firebase account."}</p>
-      <p className="mt-1 text-xs text-ink-muted">Only summary scores and completion times are uploaded. Raw trial events stay in this visit. Activity history and progress use the same saved results.</p>
-      <Button variant="outline" size="sm" className="mt-2" disabled={busy} onClick={onToggle}>
-        {busy ? "Updating…" : enabled ? "Turn off cloud saving" : "Enable Firebase saving"}
-      </Button>
-      {error ? (
-        <Alert tone="danger" title="Firebase saving needs attention">
-          <p>{error} Results from this visit remain visible. If access is denied, the project owner must deploy the updated activity result rules.</p>
-          <Button variant="outline" size="sm" onClick={() => { onRetry(); retryUnsyncedRuns(); }}>
-            Retry Firebase saving
-          </Button>
-        </Alert>
-      ) : null}
-    </div>
-  );
-}
-
-/** Participant Web SDK access only: never requires an Admin credential or calls FastAPI. */
 export function FirebaseActivityRecordsProvider({ children }: { children: ReactNode }) {
-  const { user, account, setCloudSyncEnabled } = useFirebaseAuth();
+  const { user, account } = useFirebaseAuth();
   const uid = user!.uid;
   const enabled = account!.profile.cloudSyncEnabled;
   const [records, setRecords] = useState<FirebaseActivityRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(0);
   const queue = useRef(new Map<string, FirebaseActivityRecord>());
   const saved = useRef(new Set<string>());
@@ -155,27 +123,25 @@ export function FirebaseActivityRecordsProvider({ children }: { children: ReactN
     return () => { active.current = false; };
   }, [refresh]);
   useEffect(() => { if (enabled) flush(); }, [enabled, flush]);
-  const value = useMemo(() => ({ records, loading }), [records, loading]);
+  const value = useMemo(() => ({
+    records, loading, error, pending,
+    retry: () => { void refresh(); flush(); },
+  }), [records, loading, error, pending, refresh, flush]);
 
   return <Context.Provider value={value}>
     <ActivitySessionProvider participantId={uid} storageMode="firebase" initialRuns={account!.activityRuns} cloudSyncEnabled={enabled} onPersistRun={persistCpt}>
       <CompletedRuns enqueue={enqueue} />
-      <SavingControls
-        enabled={enabled}
-        busy={busy}
-        pending={pending}
-        error={error}
-        onToggle={() => {
-          setBusy(true); setError(null);
-          // Prevent additional queued writes while preference withdrawal is being saved.
-          if (enabled) maySave.current = false;
-          void setCloudSyncEnabled(!enabled)
-            .catch((e: unknown) => { maySave.current = enabled; setError(normalizeFirebaseError(e).message); })
-            .finally(() => setBusy(false));
-        }}
-        onRetry={() => { void refresh(); flush(); }}
-      />
       {children}
     </ActivitySessionProvider>
   </Context.Provider>;
+}
+
+export function ActivitySavingStatus() {
+  const status = useFirebaseActivityRecords();
+  if (!status || (!status.error && !status.pending)) return null;
+  return <div className="space-y-2">
+    {status.pending > 0 && <p role="status" className="text-sm text-ink-muted">{status.pending} activity results waiting to save.</p>}
+    {status.error && <Alert tone="danger" title="Activity saving needs attention">{status.error}</Alert>}
+    <Button size="sm" variant="outline" onClick={status.retry}>Retry saving activities</Button>
+  </div>;
 }

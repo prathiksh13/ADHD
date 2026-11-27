@@ -24,6 +24,7 @@ import { useEegBackend } from "@/features/eeg/use-eeg-backend";
 import { formatDateTime } from "@/lib/utils";
 
 interface SavedEegListItem {
+  subjectId?: string;
   id: string;
   createdAt: string;
   updatedAt?: string;
@@ -55,6 +56,7 @@ interface SavedEegListItem {
 }
 
 interface SavedEegDetail {
+  plot_error?: string;
   analysis_id: string;
   createdAt: string;
   status: string;
@@ -100,8 +102,8 @@ function triggerPdfDownload(filename: string, blob: Blob) {
   URL.revokeObjectURL(url);
 }
 
-export function EegSessionHistory() {
-  const { client, subjectId, loading: backendLoading, error: backendError } = useEegBackend();
+export function EegSessionHistory({ initialAnalysisId }: { initialAnalysisId?: string } = {}) {
+  const { client, subjectId, subjectIds, loading: backendLoading, error: backendError } = useEegBackend();
 
   const [items, setItems] = useState<SavedEegListItem[]>([]);
   const [loadedForSubject, setLoadedForSubject] = useState<string | null>(null);
@@ -114,26 +116,30 @@ export function EegSessionHistory() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialAnalysisId ?? null);
   const [detailCache, setDetailCache] = useState<Record<string, SavedEegDetail>>({});
   const [detailError, setDetailError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
   const loading = backendLoading || Boolean(client && subjectId && loadedForSubject !== subjectId && !error);
-  const detailLoading = Boolean(client && subjectId && selectedId && !detailCache[selectedId] && !detailError);
+  const missingSession = Boolean(initialAnalysisId && loadedForSubject === subjectId && !error && !backendError && !items.some(item => item.id === initialAnalysisId));
+  const detailLoading = Boolean(client && subjectId && selectedId && !detailCache[selectedId] && !detailError && !missingSession);
 
   useEffect(() => {
     if (!client || !subjectId) return;
     let active = true;
-    client
-      .listEegAnalyses(subjectId)
+    Promise.all([...new Set([subjectId, ...subjectIds])].map(async sid => {
+      const result = await client.listEegAnalyses(sid);
+      return result.items.map(item => ({ ...item, subjectId: sid }));
+    }))
       .then((res) => {
         if (!active) return;
+        const savedItems = res.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         setError(null);
-        setItems(res.items);
-        if (res.items.length > 0) {
-          setSelectedId((prev) => prev ?? res.items[0].id);
+        setItems(savedItems);
+        if (savedItems.length > 0) {
+          setSelectedId((prev) => prev ?? savedItems[0].id);
         }
       })
       .catch((err) => {
@@ -150,10 +156,10 @@ export function EegSessionHistory() {
     return () => {
       active = false;
     };
-  }, [client, subjectId]);
+  }, [client, subjectId, subjectIds]);
 
   useEffect(() => {
-    if (!client || !subjectId) return;
+    if (!client || !subjectId || loadedForSubject !== subjectId) return;
     const idsToFetch = [
       ...(selectedId ? [selectedId] : []),
       ...compareIds,
@@ -163,7 +169,7 @@ export function EegSessionHistory() {
     let active = true;
     Promise.all(
       idsToFetch.map((id) =>
-        client.getEegAnalysis(subjectId, id).then((record) => [id, record] as const),
+        client.getEegAnalysis(items.find(item => item.id === id)?.subjectId ?? subjectId, id).then((record) => [id, record] as const),
       ),
     )
       .then((entries) => {
@@ -184,7 +190,7 @@ export function EegSessionHistory() {
     return () => {
       active = false;
     };
-  }, [client, subjectId, selectedId, compareIds, detailCache]);
+  }, [client, subjectId, selectedId, compareIds, detailCache, items, loadedForSubject]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -240,7 +246,7 @@ export function EegSessionHistory() {
     setBusyId(`pdf:${analysisId}`);
     setDetailError(null);
     try {
-      const blob = await client.downloadEegReportPdf(subjectId, analysisId);
+      const blob = await client.downloadEegReportPdf(items.find(item => item.id === analysisId)?.subjectId ?? subjectId, analysisId);
       triggerPdfDownload(`attune-eeg-${analysisId.slice(0, 8)}.pdf`, blob);
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : "Could not download the PDF report.");
@@ -254,7 +260,7 @@ export function EegSessionHistory() {
     setBusyId(`retry:${analysisId}`);
     setDetailError(null);
     try {
-      const res = await client.regenerateEegReport(subjectId, analysisId);
+      const res = await client.regenerateEegReport(items.find(item => item.id === analysisId)?.subjectId ?? subjectId, analysisId);
       setItems((prev) =>
         prev.map((item) =>
           item.id === analysisId
@@ -292,7 +298,7 @@ export function EegSessionHistory() {
     setBusyId(`del:${analysisId}`);
     setDetailError(null);
     try {
-      await client.deleteEegAnalysis(subjectId, analysisId);
+      await client.deleteEegAnalysis(items.find(item => item.id === analysisId)?.subjectId ?? subjectId, analysisId);
       setItems((prev) => prev.filter((item) => item.id !== analysisId));
       setCompareIds((prev) => prev.filter((id) => id !== analysisId));
       if (selectedId === analysisId) setSelectedId(null);
@@ -319,7 +325,7 @@ export function EegSessionHistory() {
     <div className="space-y-6">
       <PageHeader
         eyebrow="EEG Records Dashboard"
-        title="Session History"
+        title={initialAnalysisId ? "EEG session results" : "Session History"}
         description="Saved Firestore EEG analyses, AI explanations, and downloadable PDF reports."
         actions={
           <ButtonLink href="/participant/upload">
@@ -329,6 +335,13 @@ export function EegSessionHistory() {
         }
       />
 
+      {backendError || error ? (
+        <Alert tone="danger" title="Could not load EEG sessions">
+          {backendError ?? error}
+        </Alert>
+      ) : null}
+
+      {!initialAnalysisId && <>
       {/* Top KPI summary */}
       <dl className="grid gap-4 sm:grid-cols-3">
         <Card className="p-4">
@@ -352,12 +365,6 @@ export function EegSessionHistory() {
           <dd className="mt-1 text-sm font-semibold text-ink">{latestDate}</dd>
         </Card>
       </dl>
-
-      {backendError || error ? (
-        <Alert tone="danger" title="Could not load EEG sessions">
-          {backendError ?? error}
-        </Alert>
-      ) : null}
 
       {/* Filter & Search Toolbar */}
       <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
@@ -461,7 +468,7 @@ export function EegSessionHistory() {
             <EmptyState
               icon={History}
               title="No saved EEG sessions"
-              description="Upload an Eyes Closed and/or Eyes Open EEG recording with cloud saving enabled to store sessions here."
+              description="Upload an Eyes Closed and/or Eyes Open EEG recording. Completed analyses and their reports appear here after your saving confirmation."
               action={
                 <ButtonLink href="/participant/upload" size="sm">
                   New EEG Analysis
@@ -547,14 +554,14 @@ export function EegSessionHistory() {
                         </td>
                         <td className="py-3 text-right">
                           <div className="inline-flex items-center gap-1">
-                            <Button
+                            <ButtonLink
                               variant="ghost"
                               size="sm"
-                              onClick={() => setSelectedId(item.id)}
+                              href={"/participant/sessions/" + item.id}
                               title="View full analysis & explanation"
                             >
                               View
-                            </Button>
+                            </ButtonLink>
                             {repStatus === "failed" ? (
                               <Button
                                 variant="ghost"
@@ -660,6 +667,8 @@ export function EegSessionHistory() {
         </Card>
       ) : null}
 
+      </>}
+      {initialAnalysisId && <ButtonLink href="/participant/sessions" variant="outline">Back to Session History</ButtonLink>}
       {/* Selected Historical Session Detail */}
       {detailError ? (
         <Alert tone="danger" title="Error">
@@ -667,6 +676,7 @@ export function EegSessionHistory() {
         </Alert>
       ) : null}
 
+      {missingSession && <EmptyState icon={History} title="Session not found" description="This account has no saved EEG prediction with that identifier."/>}
       {detailLoading && !selectedDetail ? (
         <Card className="p-6">
           <p role="status" className="text-sm text-ink-muted">
@@ -739,8 +749,19 @@ export function EegSessionHistory() {
                   {selectedDetail.reason}
                 </Alert>
               ) : null}
+              {selectedDetail.plot_error && <Alert tone="warning" title="Some saved plots are unavailable">{selectedDetail.plot_error}</Alert>}
             </CardContent>
           </Card>
+
+          {selectedDetail.result.biomarker_breakdown && typeof selectedDetail.result.biomarker_breakdown === "object" ? (
+            <Card><CardHeader><CardTitle>Measured biomarkers</CardTitle></CardHeader><CardContent>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {Object.entries(selectedDetail.result.biomarker_breakdown).filter(([, value]) => typeof value === "number" && Number.isFinite(value)).map(([name, value]) =>
+                  <div key={name}><dt className="text-xs text-ink-muted">{name.replaceAll("_", " ")}</dt><dd className="font-mono text-sm">{(value as number).toFixed(4)}</dd></div>
+                )}
+              </dl>
+            </CardContent></Card>
+          ) : null}
 
           {selectedDetail.explanation ? (
             <Card>

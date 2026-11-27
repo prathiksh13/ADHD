@@ -196,7 +196,7 @@ export function ActivityAttentionStatus({ isActive }: { isActive: boolean }) {
     {status.running && !status.metrics.calibrating ? <p className="mt-1 max-w-64 text-xs text-ink-muted">Tracking: {status.metrics.trackingReason}</p> : null}
     {status.error ? <p role="status" className="max-w-64 text-xs text-amber-800">{status.error}</p> : null}
     <div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={monitor.togglePause}>{monitor.paused ? "Resume tracking" : "Pause tracking"}</Button>
-      <Button size="sm" variant="outline" aria-pressed={monitor.muted} onClick={monitor.toggleMute}>{monitor.muted ? "Unmute chime" : "Mute chime"}</Button></div>
+      <Button size="sm" variant="outline" aria-pressed={monitor.muted} onClick={monitor.toggleMute}>{monitor.muted ? "Unmute alert" : "Mute alert"}</Button></div>
     {status.running && !monitor.muted && !status.audioReady ? <Button size="sm" variant="outline" onClick={() => void monitor.enableSound()}>Enable sound</Button> : null}
     {status.running ? <Button size="sm" variant="outline" className="mt-2" onClick={monitor.recalibrate}>Recalibrate focus</Button> : null}
   </aside>;

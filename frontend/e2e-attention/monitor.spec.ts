@@ -57,8 +57,8 @@ test("global preference, probe release, real model loading, pause and exit clean
       await page.getByRole("button", { name: "Recalibrate focus" }).filter({ visible: true }).click();
       expect(await liveTracks()).toBe(1);
       await page.screenshot({ path: "test-results/attention-running.png", fullPage: true });
-      await page.getByRole("button", { name: "Mute chime" }).filter({ visible: true }).click();
-      await expect(page.getByRole("button", { name: "Unmute chime" }).filter({ visible: true })).toBeVisible();
+      await page.getByRole("button", { name: "Mute alert" }).filter({ visible: true }).click();
+      await expect(page.getByRole("button", { name: "Unmute alert" }).filter({ visible: true })).toBeVisible();
       await page.getByRole("button", { name: "Pause tracking" }).filter({ visible: true }).click();
       await expect.poll(liveTracks).toBe(0);
       await page.getByRole("button", { name: "Resume tracking" }).filter({ visible: true }).click();

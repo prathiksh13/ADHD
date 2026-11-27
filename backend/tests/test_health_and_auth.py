@@ -58,8 +58,10 @@ def test_profile_patch_cannot_assign_a_role(test_app, participant_headers):
     assert profile.json()["role"] == "participant"
 
 
-def test_unconfigured_integrations_are_reported_without_fake_outputs(test_app, participant_headers):
+def test_unconfigured_integrations_are_reported_without_fake_outputs(test_app, participant_headers, tmp_path):
     app, client = test_app
+    app.state.settings.rag_directory = tmp_path
+    app.state.settings.llama_enabled = False
     capabilities = client.get("/api/v1/capabilities")
     assert capabilities.status_code == 200
     body = capabilities.json()

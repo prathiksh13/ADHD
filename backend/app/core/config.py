@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     environment: str = "development"
     api_v1_prefix: str = "/api/v1"
     firebase_project_id: str | None = None
+    google_application_credentials: Path | None = None
     firestore_database_id: str = "(default)"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     log_level: str = "INFO"
@@ -39,8 +41,23 @@ class Settings(BaseSettings):
     llama_enabled: bool = True
     llama_api_url: str | None = None
     llama_api_key: str | None = None
-    llama_model: str = "llama-3.3-70b-versatile"
-    llama_timeout_seconds: float = 30.0
+    llama_model: str = "openai/gpt-oss-120b"
+    llama_timeout_seconds: float = 45.0
+    rag_directory: Path = BACKEND_ROOT / ".attune-rag"
+    rag_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    rag_chat_model: str = "openai/gpt-oss-120b"
+    rag_chat_fallback_model: str = "openai/gpt-oss-20b"
+    rag_chat_max_tokens: int = Field(1200, ge=256, le=4096)
+    rag_chat_temperature: float = Field(0.15, ge=0, le=1)
+    rag_agent_max_iterations: int = Field(3, ge=1, le=3)
+    rag_research_enabled: bool = False
+    rag_fetch_enabled: bool = False
+    rag_web_enabled: bool = True
+    rag_reranker: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    rag_chunk_tokens: int = Field(500, ge=64, le=1200)
+    rag_overlap_tokens: int = Field(80, ge=0, le=400)
+    rag_candidates: int = Field(20, ge=5, le=80)
+    rag_evidence_limit: int = Field(8, ge=1, le=8)
     # Optional private Firebase Cloud Storage bucket for generated PDF reports.
     firebase_storage_bucket: str | None = None
     # Generated EEG report PDFs stored in Firestore must stay under the 1 MiB document limit.

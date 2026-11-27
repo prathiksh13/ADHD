@@ -532,7 +532,7 @@ function DistractionAudioAndCameraCard() {
                 }
                 className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink"
               >
-                <option value="chime">Gentle chime (two-tone)</option>
+                <option value="chime">Digital alarm buzzer</option>
                 <option value="pulse">Soft pulse</option>
                 <option value="bell">Warm bell</option>
               </select>

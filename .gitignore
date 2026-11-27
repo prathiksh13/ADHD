@@ -14,6 +14,7 @@ client_secret*.json
 service-account*.json
 **/service-account*.json
 **/*service_account*.json
+**/*service-account*.json
 firebase-adminsdk*.json
 **/firebase-adminsdk*.json
 *.pem
@@ -133,3 +134,8 @@ Thumbs.db
 desktop.ini
 .DS_Store
 ._*
+
+# Local public corpus, models, private chat exports and sync conflicts
+.attune-rag/
+.chat-exports/
+*-LAPTOP-*

@@ -1,4 +1,4 @@
-import { LayoutDashboard, History, UploadCloud, BrainCircuit, ListChecks, TrendingUp, ShieldCheck, Settings, type LucideIcon } from "lucide-react";
+import { LayoutDashboard, History, UploadCloud, BrainCircuit, ListChecks, TrendingUp, ShieldCheck, MessagesSquare, Settings, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   label: string;
@@ -17,6 +17,7 @@ export const navigationSections: NavSection[] = [
     items: [
       { label: "Overview", href: "/participant", icon: LayoutDashboard },
       { label: "Upload EEG", href: "/participant/upload", icon: UploadCloud },
+      { label: "Attune AI", href: "/participant/ai-buddy", icon: MessagesSquare },
       { label: "Session History", href: "/participant/sessions", icon: History },
     ],
   },

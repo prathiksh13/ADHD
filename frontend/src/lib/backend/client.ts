@@ -53,13 +53,14 @@ export interface BackendClientOptions {
 
 const API_PREFIX = "api/v1";
 
-function withBearerToken(
+export function withBearerToken(
   fetcher: typeof fetch,
   getIdToken: BackendClientOptions["getIdToken"],
 ): typeof fetch {
   return async (input, init) => {
     const send = async (forceRefresh: boolean) => {
       const token = await getIdToken(forceRefresh);
+      if (!token.trim()) throw new AuthTokenUnavailableError();
       const headers = new Headers(init?.headers);
       headers.set("Authorization", `Bearer ${token}`);
       return fetcher(input, { ...init, headers });
